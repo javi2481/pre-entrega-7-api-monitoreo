@@ -105,3 +105,11 @@ En la traza de Juan, la primera investigación llevó 21 ms y la segunda 9 ms. E
 Ejecutá `python -m pytest -q`. Para incluir las pruebas de integración, definí antes `TEST_REDIS_URL` con una base dedicada y accesible, por ejemplo `redis://127.0.0.1:6379/14`. La automatización de GitHub incluye Redis como servicio. Las pruebas cubren reanudación, rechazo, doble decisión, errores y separación de hilos. La llamada de prueba al SDK usa un transporte HTTP simulado.
 
 La API está pensada para una demostración local con datos ficticios. No exponerla a internet ni cargar datos personales. La aprobación protege la entrega del resultado por la API. Los operadores de Redis y Phoenix pueden ver los datos intermedios. Los endpoints de creación y consulta carecen de autenticación de usuarios. Usar una instancia de Uvicorn y un Redis dedicado.
+
+## Verificación manual con OpenAI en GitHub
+
+El propietario puede abrir [Actions → Verificar con OpenAI](https://github.com/javi2481/pre-entrega-7-api-monitoreo/actions/workflows/openai.yml) y ejecutar **Run workflow** sobre `main`. La prueba realiza una consulta de ejemplo a través de FastAPI y Redis y comprueba el total y el promedio del cliente ficticio 102. Una consulta puede generar varias llamadas facturables al modelo.
+
+La clave se configura en **Settings → Secrets and variables → Actions → New repository secret** con el nombre `OPENAI_API_KEY`. El modelo predeterminado es `gpt-6-luna` y se puede cambiar con la variable de repositorio `OPENAI_MODEL`. Solo el paso manual de prueba recibe la clave. Los tests de cada push y pull request funcionan sin ella. Para una copia local se usa el archivo privado `.env`.
+
+Esta prueba individual desactiva la exportación de trazas. Para medir el costo y la latencia de cinco peticiones con Phoenix, seguí las instrucciones de carga anteriores.
