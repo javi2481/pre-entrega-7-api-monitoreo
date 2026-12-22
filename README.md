@@ -1,6 +1,6 @@
 # PE7 · API asíncrona para informes comerciales
 
-**Rodolfo Javier Berrone · AI Engineering · Python 3.12**
+**Javier Berrone · AI Engineering · Python 3.12**
 
 El usuario pide un informe y recibe un identificador al instante. Un consumidor en segundo plano ejecuta el sistema multiagente de la [PE6](https://github.com/javi2481/pre-entrega-6-orquestador-multiagente) y Redis guarda el estado del trabajo y los checkpoints del grafo. Si el total del cliente alcanza el umbral de revisión, el grafo se pausa con `interrupt` y el informe queda oculto hasta que una persona lo aprueba. Phoenix recibe una traza por ejecución, con el costo calculado a partir de los tokens.
 
