@@ -1,0 +1,71 @@
+"""Integración con una base Redis de pruebas dedicada. No borra bases existentes."""
+import os
+import time
+from uuid import uuid4
+import pytest
+from fastapi.testclient import TestClient
+from app.main import app
+from app import worker
+
+pytestmark = pytest.mark.skipif(not os.getenv("TEST_REDIS_URL"),
+                                reason="Definí TEST_REDIS_URL para la integración")
+
+
+@pytest.fixture(autouse=True)
+def configurar(monkeypatch):
+    monkeypatch.setenv("REDIS_URL", os.environ["TEST_REDIS_URL"])
+    monkeypatch.setenv("PHOENIX_ENABLED", "false")
+    monkeypatch.setenv("LLM_PROVIDER", "local")
+    monkeypatch.setenv("REVIEW_KEY", "clave-local-test")
+    monkeypatch.setenv("UMBRAL_REVISION", "100000")
+
+
+def enviar(c, query):
+    r = c.post("/tasks", json={"query": query})
+    assert r.status_code == 202 and r.json()["status"] == "PENDING"
+    return "/tasks/" + r.json()["job_id"]
+
+
+def esperar(c, ruta):
+    for _ in range(150):
+        r = c.get(ruta).json()
+        if r["status"] not in ("PENDING", "RUNNING"):
+            return r
+        time.sleep(.05)
+    pytest.fail("La tarea no terminó")
+
+
+def test_consulta():
+    with TestClient(app) as c:
+        assert c.get("/health").json()["redis"]
+        job = esperar(c, enviar(c, "Ana López"))
+        assert job["status"] == "DONE" and "14.500" in job["result"]
+        assert c.post("/tasks", json={"query": "  "}).status_code == 422
+        assert c.get("/tasks/" + str(uuid4())).status_code == 404
+
+
+@pytest.mark.parametrize("decision,estado", [(True, "DONE"), (False, "REJECTED")])
+def test_pausa_y_reinicio(decision, estado):
+    with TestClient(app) as c:
+        path = enviar(c, "Carlos García")
+        job = esperar(c, path)
+        assert job["status"] == "WAITING_APPROVAL" and job["result"] is None
+        assert c.post(path + "/approve", json={"approved": True}).status_code == 403
+    with TestClient(app) as c:
+        assert esperar(c, path)["status"] == "WAITING_APPROVAL"
+        kwargs = dict(json={"approved": decision}, headers={"X-Review-Key": "clave-local-test"})
+        assert c.post(path + "/approve", **kwargs).status_code == 202
+        assert c.post(path + "/approve", **kwargs).status_code == 409
+        job = esperar(c, path)
+        assert job["status"] == estado, job
+        assert ("140.000" in job["result"]) == decision
+
+
+def test_fallo_controlado(monkeypatch):
+    with TestClient(app) as c:
+        def fallar(_):
+            raise RuntimeError("Prueba intencional")
+        monkeypatch.setattr(worker, "entrada", fallar)
+        job = esperar(c, enviar(c, "Ana López"))
+        assert job["status"] == "FAILED" and job["error"] == "RuntimeError"
+        assert job["result"] is None
