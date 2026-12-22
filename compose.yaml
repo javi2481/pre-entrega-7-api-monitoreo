@@ -16,6 +16,9 @@ services:
     environment:
       PHOENIX_WORKING_DIR: /datos
       PHOENIX_TELEMETRY_ENABLED: "false"
+      # La imagen 23.2.0 activa la autenticación por defecto y rechaza las trazas (401).
+      # Para esta demo local se desactiva: Phoenix solo escucha en 127.0.0.1.
+      PHOENIX_ENABLE_AUTH: "false"
     volumes:
       - trazas:/datos
   api:

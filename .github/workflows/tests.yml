@@ -11,7 +11,8 @@ jobs:
         ports:
           - 6379:6379
     env:
-      TEST_REDIS_URL: redis://localhost:6379/14
+      # Base 0: RediSearch (que usa AsyncRedisSaver) no permite índices en otras bases.
+      TEST_REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

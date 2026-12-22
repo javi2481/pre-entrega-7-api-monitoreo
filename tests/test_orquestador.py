@@ -1,3 +1,4 @@
+import ast
 import os
 import subprocess
 import sys
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
+from langgraph.types import Command
 from langchain_core.runnables import RunnableLambda
 
 from agents.analyst_agent import analizar
@@ -90,7 +92,7 @@ async def test_modelo_estructurado_no_puede_saltar_validacion():
         def with_structured_output(self, esquema):
             def responder(mensajes):
                 if esquema is Decision:
-                    return Decision(siguiente="finalizar")
+                    return Decision(siguiente="finalizar", razon="prueba")
                 if esquema is Consulta:
                     return Consulta(cliente_id=102, nombre=None, continuacion=False, producto=False)
                 return esquema(operacion="resumen")
@@ -108,6 +110,160 @@ async def test_procesos_independientes(tmp_path):
                                        env=env, encoding="utf-8")
     assert "Ana López" in consultar("Cliente 102")
     assert "Teclado" in consultar("¿Y el producto más caro del último pedido?")
+
+
+async def test_analisis_incompleto_se_corrige():
+    async def incompleto_una_vez(s, planificador=None):
+        salida = await analizar(s)
+        if not s["correccion"]:
+            del salida["analisis"]["porcentaje"]
+        return salida
+    r = await construir(analista=incompleto_una_vez).ainvoke(entrada("Ana López"))
+    assert r["validado"] and r["analisis"]["porcentaje"] == 48.28
+
+
+async def test_analisis_incompleto_persistente_corta():
+    async def incompleto(s, planificador=None):
+        salida = await analizar(s)
+        del salida["analisis"]["porcentaje"]
+        return salida
+    r = await construir(analista=incompleto).ainvoke(entrada("Ana López"))
+    assert not r["validado"] and "No pude verificar" in r["respuesta"]
+
+
+@pytest.mark.parametrize("pregunta,motivo", [
+    ("¿Cuánto gastó Ana López en octubre?", "período"),
+    ("Comparame lo que gastó Ana López con Carlos García", "comparación"),
+    ("¿Cuál es el producto más barato del último pedido de Ana López?", "más barato"),
+    ("cliente 102 y cliente 103", "más de un cliente"),
+    ("¿Qué compró Ana López en el pedido 1002?", "pedido puntual"),
+    ("¿Cuánto gastó Juan Pérez incluyendo cancelados?", "cancelados"),
+])
+async def test_avisa_si_esta_fuera_de_alcance(pregunta, motivo):
+    r = await construir().ainvoke(entrada(pregunta))
+    assert motivo in r["respuesta"] and not r["analisis"] and not r["validado"]
+
+
+async def test_contribuciones_registran_quien_aporto_que():
+    r = await construir().ainvoke(entrada("Informe de Ana López"))
+    agentes = [c["agente"] for c in r["contribuciones"]]
+    assert agentes == ["supervisor", "investigador", "supervisor", "analista", "supervisor",
+                       "validar", "supervisor", "sintesis"]
+    por_agente = {c["agente"]: c["aporte"] for c in r["contribuciones"] if c["agente"] != "supervisor"}
+    assert "3 pedidos para Ana López" in por_agente["investigador"]
+    assert "Respuesta final" in por_agente["sintesis"]
+
+
+async def test_contribuciones_se_reinician_en_cada_turno():
+    app = construir(memoria=InMemorySaver())
+    await app.ainvoke(entrada("Carlos García"), config("c"))
+    r = await app.ainvoke(entrada("cliente 999"), config("c"))
+    assert [c["agente"] for c in r["contribuciones"]] == ["supervisor", "investigador", "supervisor", "sintesis"]
+
+
+class LLMFalso:
+    """SIMULACIÓN de un LLM, solo para tests. `elige(situacion)` decide la ruta del supervisor."""
+
+    def __init__(self, elige, producto=False):
+        self.elige = elige
+        self.producto = producto
+
+    def with_structured_output(self, esquema):
+        return RunnableLambda(lambda mensajes: self.responder(esquema, mensajes))
+
+    def responder(self, esquema, mensajes):
+        if esquema is Decision:
+            # El supervisor manda la situación como un diccionario escrito en texto.
+            situacion = ast.literal_eval(mensajes[1][1])
+            ruta, razon = self.elige(situacion)
+            return Decision(siguiente=ruta, razon=razon)
+        if esquema is Consulta:
+            return Consulta(cliente_id=102, nombre=None, continuacion=False, producto=self.producto)
+        if self.producto:
+            return esquema(operacion="pedir_detalle")
+        return esquema(operacion="resumen")
+
+
+def modelo_que_decide(elige, producto=False):
+    return LLMFalso(elige, producto)
+
+
+async def nodos_de(pregunta, modelo):
+    return [next(iter(p)) async for p in construir(modelo).astream(entrada(pregunta), stream_mode="updates")]
+
+
+async def test_el_llm_solo_se_consulta_cuando_hay_una_decision_real():
+    consultas = []
+    def elige(s):
+        consultas.append(s["rutas_permitidas"])
+        return s["rutas_permitidas"][0], "ok"
+    await construir(modelo_que_decide(elige)).ainvoke(entrada("cliente 102"))
+    assert consultas == [["finalizar", "aclarar", "investigador"]]
+
+
+async def test_el_llm_decide_aclarar_aunque_el_informe_este_validado():
+    razon = "El informe no incluye el email del cliente."
+    r = await construir(modelo_que_decide(lambda s: ("aclarar", razon) if s["informe_validado"]
+                                          else (s["rutas_permitidas"][0], "ok"))
+                        ).ainvoke(entrada("cliente 102"))
+    # Se avisa lo que falta y se informa igual lo validado: un aclarar de más no pierde datos.
+    assert r["respuesta"].startswith(razon) and "Total: $14.500,00" in r["respuesta"] and r["validado"]
+
+
+async def test_aclarar_con_informe_validado_no_saltea_la_aprobacion(monkeypatch):
+    # PE7: si el LLM elige aclarar con el informe validado, igual tiene que pasar por la revisión humana.
+    from app.hitl import aprobar_informe
+    monkeypatch.setenv("UMBRAL_REVISION", "1000")  # el cliente 102 suma $14.500: supera el umbral
+    modelo = modelo_que_decide(lambda s: ("aclarar", "Falta el email.") if s["informe_validado"]
+                               else (s["rutas_permitidas"][0], "ok"))
+    app = construir(modelo, memoria=InMemorySaver(), aprobacion=aprobar_informe)
+    r = await app.ainvoke(entrada("cliente 102"), config("hitl"))
+    assert r["__interrupt__"] and r["respuesta"] == ""
+    # Al aprobar se muestra la aclaración y el informe validado, y la decisión queda registrada.
+    r = await app.ainvoke(Command(resume=True), config("hitl"))
+    assert r["respuesta"].startswith("Falta el email.") and "Total: $14.500,00" in r["respuesta"]
+    assert "aprobacion" in [c["agente"] for c in r["contribuciones"]]
+
+
+async def test_el_llm_pide_refinar_con_el_detalle_tras_validar():
+    def elige(s):
+        if s["informe_validado"] and "investigador" in s["rutas_permitidas"]:
+            return "investigador", "El usuario pidió un artículo y falta el detalle."
+        return s["rutas_permitidas"][0], "ok"
+    modelo = modelo_que_decide(elige)
+    nodos = await nodos_de("cliente 102", modelo)
+    assert nodos.count("investigador") == 2 and nodos[-1] == "sintesis"
+    r = await construir(modelo).ainvoke(entrada("cliente 102"))
+    assert r["validado"] and r["analisis"]["producto"] == "Teclado mecánico"
+
+
+async def test_el_llm_adelanta_el_detalle_y_evita_un_paso_del_analista():
+    def elige(s):
+        if not s["informe_validado"] and "investigador" in s["rutas_permitidas"]:
+            return "investigador", "Necesito los artículos antes de calcular."
+        return s["rutas_permitidas"][0], "ok"
+    nodos = await nodos_de("producto más caro del cliente 102", modelo_que_decide(elige, producto=True))
+    # En modo local son 12 nodos porque el analista tiene que pedir el detalle. Acá el LLM lo adelanta.
+    assert nodos == ["supervisor", "investigador", "supervisor", "investigador", "supervisor",
+                     "analista", "supervisor", "validar", "supervisor", "sintesis"]
+
+
+async def test_una_ruta_no_permitida_del_llm_se_descarta():
+    modelo = modelo_que_decide(lambda s: ("finalizar", "quiero terminar ya"), producto=True)
+    r = await construir(modelo).ainvoke(entrada("producto más caro del cliente 102"))
+    assert r["validado"] and r["analisis"]["producto"] == "Teclado mecánico"
+    assert any("Se descartó finalizar" in c["aporte"] for c in r["contribuciones"])
+
+
+async def test_productos_genericos_no_activan_el_producto_mas_caro():
+    r = await construir().ainvoke(entrada("¿Cuánto gastó Ana López en productos electrónicos?"))
+    assert r["validado"] and r["analisis"]["producto"] is None
+
+
+@pytest.mark.parametrize("pregunta", ["cliente 999", "Pedro Gómez cliente 3"])
+async def test_el_error_de_la_herramienta_no_llega_al_usuario(pregunta):
+    r = await construir().ainvoke(entrada(pregunta))
+    assert "buscar_cliente" not in r["respuesta"] and "Error:" not in r["respuesta"]
 
 
 async def test_divisor_cero():

@@ -1,4 +1,8 @@
-"""Cola Redis, ejecución del grafo y transiciones del trabajo."""
+"""Cola en Redis, ejecución del grafo y estados de cada trabajo.
+
+Estados: PENDING -> RUNNING -> DONE, REJECTED o FAILED.
+Si el grafo se pausa para la revisión humana, el trabajo queda en WAITING_APPROVAL.
+"""
 import asyncio
 import json
 import logging
@@ -7,10 +11,11 @@ from uuid import uuid4
 from langgraph.types import Command
 from redis.exceptions import WatchError
 from graph import config, entrada
-from app.checkpoints import TTL
 
-COLA = "pe7:cola"
-ACTIVOS = "pe7:activos"
+TTL = 86400  # segundos: los trabajos y sus checkpoints se guardan 24 horas
+TIEMPO_MAXIMO = 180  # segundos que puede durar una ejecución del grafo
+COLA = "pe7:cola"  # trabajos esperando un consumidor
+ACTIVOS = "pe7:activos"  # trabajos que algún consumidor está procesando
 logger = logging.getLogger(__name__)
 
 
@@ -20,13 +25,20 @@ def clave(identificador):
 
 async def obtener(redis, identificador):
     valor = await redis.get(clave(identificador))
-    return json.loads(valor) if valor else None
+    if valor is None:
+        return None
+    return json.loads(valor)
+
+
+async def guardar(redis, job):
+    await redis.set(clave(job["job_id"]), json.dumps(job), ex=TTL)
 
 
 async def encolar(redis, pregunta):
     identificador = str(uuid4())
     job = {"job_id": identificador, "status": "PENDING", "query": pregunta,
            "result": None, "review": None, "error": None}
+    # El estado inicial se guarda antes de encolar, en la misma transacción.
     async with redis.pipeline() as p:
         p.set(clave(identificador), json.dumps(job), ex=TTL)
         p.lpush(COLA, identificador)
@@ -35,7 +47,10 @@ async def encolar(redis, pregunta):
 
 
 async def decidir(redis, identificador, aprobado):
-    """La comparación y el cambio de estado impiden dos aprobaciones simultáneas."""
+    """Registra la decisión del revisor y vuelve a encolar el trabajo. Devuelve un código HTTP.
+
+    WATCH hace que, si dos decisiones llegan a la vez, solo una se guarde (la otra recibe 409).
+    """
     key = clave(identificador)
     async with redis.pipeline() as p:
         try:
@@ -46,7 +61,9 @@ async def decidir(redis, identificador, aprobado):
             job = json.loads(contenido)
             if job["status"] != "WAITING_APPROVAL":
                 return 409
-            job.update(status="PENDING", decision=aprobado, review=None)
+            job["status"] = "PENDING"
+            job["decision"] = aprobado
+            job["review"] = None
             p.multi()
             p.set(key, json.dumps(job), ex=TTL)
             p.lpush(COLA, identificador)
@@ -56,34 +73,52 @@ async def decidir(redis, identificador, aprobado):
             return 409
 
 
+async def armar_entrada(grafo, job):
+    """Qué recibe el grafo: la pregunta nueva, o la decisión del revisor si es una reanudación."""
+    if "decision" not in job:
+        return entrada(job["query"])
+
+    estado = await grafo.aget_state(config(job["job_id"]))
+    if estado.interrupts:
+        return Command(resume=job["decision"])
+    if estado.values.get("aprobado") is not None:
+        # La decisión ya se aplicó antes de un corte: se sigue desde el último checkpoint.
+        return None
+    raise RuntimeError("No existe la pausa a reanudar")
+
+
+def anotar_resultado(job, salida):
+    """Pasa la salida del grafo al trabajo: pausa, rechazo o informe terminado."""
+    if salida.get("__interrupt__"):
+        job["status"] = "WAITING_APPROVAL"
+        job["review"] = salida["__interrupt__"][0].value
+    elif salida.get("aprobado") is False:
+        job["status"] = "REJECTED"
+        job["result"] = salida["respuesta"]
+    else:
+        job["status"] = "DONE"
+        job["result"] = salida["respuesta"]
+
+
 async def procesar(redis, grafo, identificador):
     job = await obtener(redis, identificador)
-    if not job or job["status"] not in ("RUNNING", "PENDING"):
+    if job is None or job["status"] not in ("PENDING", "RUNNING"):
         await redis.lrem(ACTIVOS, 1, identificador)
         return
+
     job["status"] = "RUNNING"
-    await redis.set(clave(identificador), json.dumps(job), ex=TTL)
+    await guardar(redis, job)
     try:
-        cfg = config(identificador)
-        dato = entrada(job["query"])
-        if "decision" in job:
-            # Si ya se procesó el comando antes de un corte, recuperar el último estado.
-            snapshot = await grafo.aget_state(cfg)
-            if snapshot.interrupts:
-                dato = Command(resume=job["decision"])
-            elif snapshot.values.get("aprobado") is not None:
-                dato = None
-            else:
-                raise RuntimeError("No existe la pausa a reanudar")
-        salida = await asyncio.wait_for(grafo.ainvoke(dato, cfg), timeout=180)
-        if salida.get("__interrupt__"):
-            job.update(status="WAITING_APPROVAL", review=salida["__interrupt__"][0].value)
-        else:
-            estado = "REJECTED" if salida.get("aprobado") is False else "DONE"
-            job.update(status=estado, result=salida["respuesta"])
+        dato = await armar_entrada(grafo, job)
+        salida = await asyncio.wait_for(grafo.ainvoke(dato, config(identificador)), timeout=TIEMPO_MAXIMO)
+        anotar_resultado(job, salida)
     except Exception as exc:
+        # Cualquier error del agente termina en FAILED, así el cliente deja de esperar.
         logger.error("Fallo en el trabajo %s (%s)", identificador, type(exc).__name__)
-        job.update(status="FAILED", error=type(exc).__name__)
+        job["status"] = "FAILED"
+        job["error"] = type(exc).__name__
+
+    # Estado final y salida de la lista de activos, en una sola transacción.
     async with redis.pipeline() as p:
         p.set(clave(identificador), json.dumps(job), ex=TTL)
         p.lrem(ACTIVOS, 1, identificador)
@@ -91,14 +126,17 @@ async def procesar(redis, grafo, identificador):
 
 
 async def recuperar(redis):
-    """En el arranque de la única instancia, recuperar trabajos que quedaron en curso."""
-    while await redis.rpoplpush(ACTIVOS, COLA):
-        pass
+    """Al arrancar la (única) instancia, devuelve a la cola los trabajos que quedaron a medias."""
+    movido = await redis.rpoplpush(ACTIVOS, COLA)
+    while movido is not None:
+        movido = await redis.rpoplpush(ACTIVOS, COLA)
 
 
 async def consumir(redis, grafo):
     while True:
         try:
+            # BRPOPLPUSH saca un trabajo de la cola y lo anota en ACTIVOS en un solo paso:
+            # si la API se cae a mitad de camino, recuperar() lo encuentra ahí.
             identificador = await redis.brpoplpush(COLA, ACTIVOS, timeout=2)
             if identificador:
                 await procesar(redis, grafo, identificador)

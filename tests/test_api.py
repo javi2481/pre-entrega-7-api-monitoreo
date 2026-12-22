@@ -1,4 +1,8 @@
-"""Integración con una base Redis de pruebas dedicada. No borra bases existentes."""
+"""Integración con una instancia de Redis 8 dedicada a pruebas, en la base 0.
+
+AsyncRedisSaver usa RediSearch, que solo crea índices en la base 0.
+Las pruebas no borran datos: cada tarea usa un ID nuevo.
+"""
 import os
 import time
 from uuid import uuid4
@@ -59,6 +63,13 @@ def test_pausa_y_reinicio(decision, estado):
         job = esperar(c, path)
         assert job["status"] == estado, job
         assert ("140.000" in job["result"]) == decision
+
+
+def test_rechaza_una_base_distinta_de_cero(monkeypatch):
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6379/3")
+    with pytest.raises(RuntimeError, match="base 0"):
+        with TestClient(app):
+            pass
 
 
 def test_fallo_controlado(monkeypatch):

@@ -3,15 +3,19 @@ from typing import Literal
 from langgraph.graph import MessagesState
 from pydantic import BaseModel, ConfigDict, Field
 
+# Los nombres de las rutas que puede elegir el supervisor.
 Ruta = Literal["investigador", "analista", "validar", "aclarar", "finalizar"]
 
 
 class Contrato(BaseModel):
+    """Base de todos los modelos. Con extra="forbid", si llega un campo que no está definido, da error."""
     model_config = ConfigDict(extra="forbid")
 
 
 class Decision(Contrato):
+    """Decisión del supervisor: la ruta elegida y una frase que la justifica."""
     siguiente: Ruta
+    razon: str
 
 
 class Consulta(Contrato):
@@ -72,3 +76,5 @@ class Estado(MessagesState, total=False):
     validado: bool
     respuesta: str
     aprobado: bool | None
+    # Trazabilidad: una entrada {"agente", "paso", "aporte"} por cada intervención del turno.
+    contribuciones: list[dict]

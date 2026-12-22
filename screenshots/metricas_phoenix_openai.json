@@ -1,0 +1,91 @@
+{
+  "proyecto": "pe7-entrega-gpt-4o-mini",
+  "modelos": [
+    "gpt-4o-mini-2024-07-18"
+  ],
+  "trazas": 5,
+  "spans": 160,
+  "costo_total_usd": 0.00101685,
+  "tokens_prompt": 5279.0,
+  "tokens_completion": 375.0,
+  "latencia_p50_ms": 4620.5,
+  "latencia_p95_ms": 6154.7,
+  "por_traza": [
+    {
+      "pregunta": "Producto más caro del último pedido de la cliente 102 y porcentaje del último pedido",
+      "latencia_ms": 6171.8,
+      "costo_usd": 0.0002607,
+      "tokens": 1453.0
+    },
+    {
+      "pregunta": "Producto más caro del último pedido de Juan Pérez y promedio de compra",
+      "latencia_ms": 6086.3,
+      "costo_usd": 0.00026054999999999996,
+      "tokens": 1446.0
+    },
+    {
+      "pregunta": "Informe de compras de Ana López",
+      "latencia_ms": 4620.5,
+      "costo_usd": 0.00016875,
+      "tokens": 924.0
+    },
+    {
+      "pregunta": "Promedio y último pedido de Marta García",
+      "latencia_ms": 4379.7,
+      "costo_usd": 0.00016275,
+      "tokens": 917.0
+    },
+    {
+      "pregunta": "¿Cuánto pidió Lucía Fernández?",
+      "latencia_ms": 4176.5,
+      "costo_usd": 0.0001641,
+      "tokens": 914.0
+    }
+  ],
+  "tokens_por_nodo": {
+    "supervisor": {
+      "llamadas": 7,
+      "prompt": 3559,
+      "completion": 235,
+      "ms_llm": 10078.908000000001
+    },
+    "analista": {
+      "llamadas": 5,
+      "prompt": 670,
+      "completion": 39,
+      "ms_llm": 5487.394
+    },
+    "investigador": {
+      "llamadas": 5,
+      "prompt": 1050,
+      "completion": 101,
+      "ms_llm": 7805.693000000001
+    }
+  },
+  "tiempo_por_nodo": {
+    "sintesis": {
+      "veces": 5,
+      "ms": 17.345999999999997
+    },
+    "aprobacion": {
+      "veces": 5,
+      "ms": 17.174999999999997
+    },
+    "supervisor": {
+      "veces": 22,
+      "ms": 10738.586000000001
+    },
+    "validar": {
+      "veces": 5,
+      "ms": 28.195
+    },
+    "analista": {
+      "veces": 5,
+      "ms": 5651.182
+    },
+    "investigador": {
+      "veces": 7,
+      "ms": 8390.33
+    }
+  }
+}

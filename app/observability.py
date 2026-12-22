@@ -5,6 +5,7 @@ import os
 def configurar():
     if os.getenv("PHOENIX_ENABLED", "true").lower() != "true":
         return None
+    # Se importan acá para no cargar OpenTelemetry cuando las trazas están apagadas (tests, CI).
     from phoenix.otel import register
     from opentelemetry.sdk.trace.sampling import ALWAYS_ON
     from openinference.instrumentation.langchain import LangChainInstrumentor

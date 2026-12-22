@@ -9,8 +9,8 @@ Cada entrega se puede clonar de forma independiente. Esta es la relación entre 
 | PE3 | [RAG local](https://github.com/javi2481/rag-local) | Vincular la respuesta a la fuente y pedir aclaración si faltan datos. |
 | PE4 | [Búsqueda híbrida](https://github.com/javi2481/pre-entrega-4-rag-pinecone) | Evaluar con consultas cuyo resultado se conoce de antemano. |
 | PE5 | [Agente ReAct](https://github.com/javi2481/pre-entrega-5-agente-langgraph/tree/7bf057ef6c6e5623019d5ff0da205b0af7921194) | Adapté el generador de datos, las tres herramientas de lectura y la configuración del modelo. Separé la memoria del dominio. |
-| PE6 | Orquestador | El investigador recupera pedidos, el analista calcula y el supervisor revisa. |
-| PE7 | API | El mismo constructor de grafo acepta un almacenamiento de checkpoints y un nodo de aprobación. |
+| PE6 | [Orquestador multiagente](https://github.com/javi2481/pre-entrega-6-orquestador-multiagente) | El investigador recupera pedidos, el analista calcula, la validación controla y el supervisor (un LLM) elige entre rutas seguras. |
+| PE7 | API | El mismo constructor de grafo recibe un checkpointer de Redis y un nodo de aprobación. FastAPI encola, Redis guarda estado y checkpoints, y Phoenix mide costo y latencia. |
 
 ## Por qué SQLite
 

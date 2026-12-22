@@ -1,0 +1,59 @@
+{
+  "modo": "openai",
+  "peticiones": 5,
+  "p95_cliente_ms": 6271.33,
+  "metodo": "Rango más próximo. Incluye cola y consulta de estado cada 50 ms.",
+  "costo_api_usd": null,
+  "resultados": [
+    {
+      "job_id": "fe11daff-7c49-4f70-ae0e-1cdd69997ee1",
+      "status": "DONE",
+      "result": "Ana López · Pedidos válidos: 3. Total: $14.500,00. Ticket promedio: $4.833,33. Último válido: #1003 por $7.000,00. Representa el 48,28 % del total.",
+      "review": null,
+      "error": null,
+      "query": "Informe de compras de Ana López",
+      "aceptacion_ms": 9.99,
+      "total_ms": 4691.28
+    },
+    {
+      "job_id": "f4e5ab31-f7df-4941-88d7-5e6429e7bd7e",
+      "status": "DONE",
+      "result": "Juan Pérez · Pedidos válidos: 1. Total: $7.600,00. Ticket promedio: $7.600,00. Último válido: #1001 por $7.600,00. Representa el 100,00 % del total. Producto más caro de ese pedido: Auriculares bluetooth ($6.000,00).",
+      "review": null,
+      "error": null,
+      "query": "Producto más caro del último pedido de Juan Pérez y promedio de compra",
+      "aceptacion_ms": 17.86,
+      "total_ms": 6157.99
+    },
+    {
+      "job_id": "9cbd5c7a-6184-4894-a37e-80e8baed9cd3",
+      "status": "DONE",
+      "result": "Marta García · Pedidos válidos: 1. Total: $30.000,00. Ticket promedio: $30.000,00. Último válido: #1006 por $30.000,00. Representa el 100,00 % del total.",
+      "review": null,
+      "error": null,
+      "query": "Promedio y último pedido de Marta García",
+      "aceptacion_ms": 20.52,
+      "total_ms": 4467.01
+    },
+    {
+      "job_id": "cc4365b4-77f0-4e5f-b50b-983d1580ba2d",
+      "status": "DONE",
+      "result": "Lucía Fernández no tiene pedidos válidos. No hay promedio ni porcentaje.",
+      "review": null,
+      "error": null,
+      "query": "¿Cuánto pidió Lucía Fernández?",
+      "aceptacion_ms": 68.37,
+      "total_ms": 4298.38
+    },
+    {
+      "job_id": "862c82bc-23b1-4963-a233-197d1ed05b8a",
+      "status": "DONE",
+      "result": "Ana López · Pedidos válidos: 3. Total: $14.500,00. Ticket promedio: $4.833,33. Último válido: #1003 por $7.000,00. Representa el 48,28 % del total. Producto más caro de ese pedido: Teclado mecánico ($5.500,00).",
+      "review": null,
+      "error": null,
+      "query": "Producto más caro del último pedido de la cliente 102 y porcentaje del último pedido",
+      "aceptacion_ms": 21.95,
+      "total_ms": 6271.33
+    }
+  ]
+}
