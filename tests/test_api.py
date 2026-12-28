@@ -8,6 +8,7 @@ import time
 from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as CorteDeRedis
 from app.main import app
 from app import worker
 
@@ -80,3 +81,21 @@ def test_fallo_controlado(monkeypatch):
         job = esperar(c, enviar(c, "Ana López"))
         assert job["status"] == "FAILED" and job["error"] == "RuntimeError"
         assert job["result"] is None
+
+
+def test_corte_de_redis_no_pierde_el_trabajo(monkeypatch):
+    # Redis falla dos veces cuando el consumidor ya tomó el trabajo. Al volver, tiene que terminarlo.
+    guardar = worker.guardar
+    cortes = [1, 2]
+
+    async def guardar_con_cortes(redis, job):
+        if cortes:
+            cortes.pop()
+            raise CorteDeRedis("Corte intencional")
+        await guardar(redis, job)
+
+    monkeypatch.setattr(worker, "guardar", guardar_con_cortes)
+    with TestClient(app) as c:
+        job = esperar(c, enviar(c, "Ana López"))
+        assert job["status"] == "DONE" and "14.500" in job["result"]
+    assert cortes == []

@@ -9,7 +9,7 @@ import logging
 from uuid import uuid4
 
 from langgraph.types import Command
-from redis.exceptions import WatchError
+from redis.exceptions import RedisError, WatchError
 from graph import config, entrada
 
 TTL = 86400  # segundos: los trabajos y sus checkpoints se guardan 24 horas
@@ -133,13 +133,22 @@ async def recuperar(redis):
 
 
 async def consumir(redis, grafo):
+    identificador = None
     while True:
         try:
-            # BRPOPLPUSH saca un trabajo de la cola y lo anota en ACTIVOS en un solo paso:
-            # si la API se cae a mitad de camino, recuperar() lo encuentra ahí.
-            identificador = await redis.brpoplpush(COLA, ACTIVOS, timeout=2)
+            if identificador is None:
+                # BRPOPLPUSH saca un trabajo de la cola y lo anota en ACTIVOS en un solo paso:
+                # si la API se cae a mitad de camino, recuperar() lo encuentra ahí.
+                identificador = await redis.brpoplpush(COLA, ACTIVOS, timeout=2)
             if identificador:
                 await procesar(redis, grafo, identificador)
-        except Exception as exc:
+            identificador = None
+        except RedisError as exc:
+            # Redis se cortó: se conserva el identificador para reintentar el mismo trabajo.
             logger.error("Error de cola (%s)", type(exc).__name__)
+            await asyncio.sleep(1)
+        except Exception as exc:
+            # Un error de otro tipo se repetiría siempre: se sigue con el próximo trabajo.
+            logger.error("Error del consumidor (%s)", type(exc).__name__)
+            identificador = None
             await asyncio.sleep(1)
