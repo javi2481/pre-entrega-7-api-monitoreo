@@ -9,6 +9,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from langgraph.checkpoint.redis.aio import AsyncRedisSaver
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from app.hitl import aprobar_informe
 from app import observability, worker
@@ -93,7 +94,11 @@ class Revision(BaseModel):
 
 @app.get("/health")
 async def salud(request: Request):
-    return {"redis": await request.app.state.redis.ping(), "mode": os.getenv("LLM_PROVIDER", "local")}
+    try:
+        conectado = await request.app.state.redis.ping()
+    except RedisError:
+        raise HTTPException(503, "Redis no responde")
+    return {"redis": conectado, "mode": os.getenv("LLM_PROVIDER", "local")}
 
 
 @app.post("/tasks", status_code=202)

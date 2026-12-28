@@ -137,6 +137,15 @@ def test_fallo_del_modelo_dentro_del_grafo(monkeypatch):
     assert "el modelo de lenguaje no respondió" in job["error"]
 
 
+def test_health_sin_redis_responde_503(monkeypatch):
+    async def sin_redis():
+        raise CorteDeRedis("Corte intencional")
+
+    with TestClient(app, raise_server_exceptions=False) as c:
+        monkeypatch.setattr(app.state.redis, "ping", sin_redis)
+        assert c.get("/health").status_code == 503
+
+
 def test_tiempo_maximo_agotado(monkeypatch):
     monkeypatch.setattr(worker, "TIEMPO_MAXIMO", 0)
     with TestClient(app) as c:
