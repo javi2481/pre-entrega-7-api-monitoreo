@@ -2,7 +2,7 @@
 
 **Javier Berrone · AI Engineering · Python 3.12**
 
-El usuario pide un informe y recibe un identificador al instante. Un consumidor en segundo plano ejecuta el sistema multiagente de la [PE6](https://github.com/javi2481/pre-entrega-6-orquestador-multiagente) y Redis guarda el estado del trabajo y los checkpoints del grafo. Si el total del cliente alcanza el umbral de revisión, el grafo se pausa con `interrupt` y el informe queda oculto hasta que una persona lo aprueba. Phoenix recibe una traza por ejecución, con el costo calculado a partir de los tokens.
+El usuario pide un informe y recibe un identificador al instante. Un consumidor en segundo plano ejecuta el sistema multiagente de la [PE6](https://github.com/javi2481/pre-entrega-6-orquestador-multiagente) y Redis guarda el estado del trabajo y los checkpoints del grafo. Si el total del cliente alcanza el umbral de revisión, el grafo se pausa con `interrupt` y el informe queda oculto hasta que una persona lo aprueba. Phoenix recibe una traza por ejecución, con el costo calculado a partir de los tokens. Una tarea con aprobación deja dos: hasta la pausa y desde la decisión.
 
 **Evidencia de la corrida real con `gpt-4o-mini`** · [Costo por ejecución](screenshots/openai_01_costo_por_ejecucion.png) · [p95, costo y tokens](screenshots/openai_02_p95_y_costo.png) · [Traza por nodo](screenshots/openai_03_traza_por_nodo.png) · [Tokens por llamada](screenshots/openai_04_tokens_por_llamada.png) · [Respuestas](screenshots/carga_openai.json) · [Métricas exportadas de Phoenix](screenshots/metricas_phoenix_openai.json)
 
@@ -11,7 +11,7 @@ El usuario pide un informe y recibe un identificador al instante. Un consumidor 
 | Requisito | Implementación |
 |---|---|
 | Endpoint asíncrono que encola y devuelve un `job_id` | `POST /tasks` en [app/main.py](app/main.py) guarda el estado inicial y encola en una misma transacción ([worker.py](app/worker.py), `encolar`). Responde 202 sin esperar al grafo. |
-| Estado del trabajo en Redis, con FAILED ante errores | [app/worker.py](app/worker.py): PENDING → RUNNING → DONE, REJECTED o FAILED. Cualquier excepción del agente o un tiempo mayor a 180 s termina en FAILED. |
+| Estado del trabajo en Redis, con FAILED ante errores | [app/worker.py](app/worker.py): PENDING → RUNNING → DONE, REJECTED o FAILED. Cualquier excepción del agente o un tiempo mayor a 180 s termina en FAILED, con un mensaje claro en `error`. Si Redis se corta, el consumidor reintenta el mismo trabajo cuando vuelve. |
 | Checkpoints de LangGraph en Redis | `AsyncRedisSaver` de `langgraph-checkpoint-redis`, con vencimiento a las 24 h ([app/main.py](app/main.py)). |
 | Trazas de cada nodo | OpenInference instrumenta LangChain y LangGraph y envía a Phoenix ([app/observability.py](app/observability.py)). |
 | Revisión humana | Nodo con `interrupt` en [app/hitl.py](app/hitl.py). `POST /tasks/{id}/approve` reanuda con `Command(resume=...)`. Sobrevive a un reinicio de la API. |
@@ -40,7 +40,7 @@ Con `--decision rechazar` el trabajo termina en REJECTED sin mostrar cifras. `do
 
 ## Ejecución sin Docker
 
-Redis tiene que incluir los módulos Search y JSON, que trae Redis 8. Sin `redis-server` instalado, alcanza con un contenedor:
+También hace falta el `.env` del paso 1, o al menos la variable `REVIEW_KEY`: sin ella la API no arranca. Redis tiene que incluir los módulos Search y JSON, que trae Redis 8. Sin `redis-server` instalado, alcanza con un contenedor:
 
 ```bash
 docker run -d --rm --name redis-pe7 -p 127.0.0.1:6379:6379 redis:8-alpine
@@ -60,7 +60,7 @@ python scripts/revision.py
 | `POST /tasks` con `{"query": "Informe de Carlos García"}` | HTTP 202, `job_id` y PENDING |
 | `GET /tasks/{id}` | Estado, resultado, revisión pendiente o error. Durante la pausa el resultado es nulo. |
 | `POST /tasks/{id}/approve` con `{"approved": true}` y la cabecera `X-Review-Key` | HTTP 202 y reanudación. Con `false` termina en REJECTED. |
-| `GET /health` | Conexión a Redis y modo de ejecución |
+| `GET /health` | Conexión a Redis y modo de ejecución. Responde 503 si Redis no contesta. |
 
 Una clave de revisión inválida recibe 403, un ID desconocido 404 y una segunda decisión 409. Si dos decisiones llegan a la vez, `WATCH` deja pasar solo una.
 
@@ -87,11 +87,13 @@ flowchart TD
     B --> Q[GET /tasks/id]
 ```
 
-El supervisor es un LLM que elige entre las rutas que el código permite en cada estado. Solo se le consulta cuando hay más de una opción y nunca puede cerrar sin validación. El investigador y el analista usan herramientas de solo lectura sobre SQLite, y la validación compara cada cifra con la fuente. Si el supervisor decide aclarar con el informe ya validado, la respuesta muestra igual el informe, y por eso ese camino también pasa por la aprobación.
+El supervisor es un LLM que elige entre las rutas que el código permite en cada estado. Decide al inicio (investigar o aclarar) y al cierre (finalizar, aclarar o pedir el detalle), y nunca puede cerrar sin validación. El investigador interpreta la pregunta con el LLM, que también decide si está fuera de alcance, y elige con tool calling qué herramientas de lectura usar sobre SQLite. El código revisa esa elección: solo acepta pedidos de un cliente que salga de la pregunta. La validación compara cada cifra con la fuente. Si el supervisor decide aclarar con el informe ya validado, la respuesta muestra igual el informe, y por eso ese camino también pasa por la aprobación.
 
 La aprobación es una regla de demostración. El umbral de $100.000 se configura con `UMBRAL_REVISION`. Carlos García suma $140.000 en pedidos válidos y activa la pausa, mientras que Ana López suma $14.500 y pasa directo. El sistema no ejecuta transacciones.
 
 ## Corrida real con `gpt-4o-mini`
+
+> Estas mediciones son del grafo del 22 de diciembre, anterior a la decisión inicial del supervisor y al tool calling del investigador. El grafo actual hace más llamadas al modelo por consulta, así que su costo y su latencia son mayores.
 
 El 22 de diciembre de 2026 a las 18:43 (GMT-3) lancé las 5 peticiones concurrentes de [scripts/carga.py](scripts/carga.py) contra `docker compose up`, con el proyecto exclusivo `pe7-entrega-gpt-4o-mini`. Las 5 terminaron en DONE. Hubo 17 llamadas a `gpt-4o-mini-2024-07-18`.
 
@@ -116,7 +118,7 @@ El cliente midió **6,27 s de p95** de punta a punta, incluida la cola y las con
 
 - **p95:** pestaña *Metrics*, gráfico *Trace latency*. Pasando el mouse sobre el punto del día aparecen p50, p95 y p99 ([captura](screenshots/openai_02_p95_y_costo.png)).
 - **Costo:** Phoenix lo calcula solo a partir de los tokens y del precio del modelo. Lo muestran la columna *total cost* de la pestaña *Traces* ([captura](screenshots/openai_01_costo_por_ejecucion.png)) y el gráfico *Cost* de *Metrics*.
-- **Aviso:** la interfaz de Phoenix 23.2.0 redondea los montos menores a un centavo y muestra "<$0.01". El gráfico *Cost* permite leer el total en el eje (cerca de $1,0e-3). Los valores exactos de las tablas de arriba son los que calcula Phoenix y salen de su API GraphQL (`costSummary` y `latencyMsQuantile`). Están exportados en [metricas_phoenix_openai.json](screenshots/metricas_phoenix_openai.json).
+- **Aviso:** la interfaz de Phoenix 23.2.0 redondea los montos menores a un centavo y muestra "<$0.01". El gráfico *Cost* permite leer el total en el eje (cerca de $1,0e-3). Al pasar el mouse sobre el costo de una traza se ve el monto con cuatro decimales. Los valores exactos de las tablas de arriba son los que calcula Phoenix y salen de su API GraphQL (`costSummary` y `latencyMsQuantile`). Están exportados en [metricas_phoenix_openai.json](screenshots/metricas_phoenix_openai.json).
 
 ### Dónde se concentran la latencia y los tokens
 
@@ -133,7 +135,7 @@ Casi toda la latencia viene de las llamadas al modelo, porque las consultas a SQ
 
 El nodo de aprobación no tiene efectos antes de `interrupt`, porque LangGraph lo vuelve a ejecutar al reanudar. La decisión se guarda en Redis y el trabajo vuelve a la cola. El consumidor lee el checkpoint y reanuda con `Command(resume=decision)` en el mismo `thread_id`.
 
-Pruebas con `gpt-4o-mini` del 22 de diciembre:
+Pruebas con `gpt-4o-mini` del 22 de diciembre, con el grafo de esa fecha:
 
 - **Pausa y reinicio:** dos tareas de Carlos García quedaron en WAITING_APPROVAL, maté uvicorn con `kill -9` y levanté un proceso nuevo. La aprobación sin clave recibió 403, la aprobación 202 y la repetida 409. Una terminó en DONE con $140.000 y la otra, rechazada, en REJECTED.
 - **Trabajos en curso:** maté la API con tres trabajos en RUNNING. Al arrancar, los trabajos que quedaron en la lista de activos vuelven a la cola y los tres terminaron en DONE.
@@ -141,7 +143,8 @@ Pruebas con `gpt-4o-mini` del 22 de diciembre:
 
 ## Decisiones de implementación
 
-- **Grafo.** Es la versión final de la PE6: el LLM del supervisor decide entre rutas seguras, hay una guarda de consultas fuera de alcance (períodos, comparaciones, rankings, un pedido puntual), `contribuciones` registra qué aportó cada agente, incluida la aprobación, y un análisis mal formado pide recálculo sin romper el grafo. La PE7 agrega el nodo de aprobación y la inyección del checkpointer.
+- **Grafo.** Es el de la PE6 del 24 de diciembre: supervisor con LLM al inicio y al cierre, alcance decidido por el modelo y tool calling en el investigador. `contribuciones` registra qué aportó cada agente, incluida la aprobación. La PE7 agrega el nodo de aprobación y la inyección del checkpointer.
+- **Diferencias con la PE6.** Allá cada nodo atrapa sus errores y responde con un mensaje. Acá no, por dos motivos: el trabajo terminaría en DONE en vez de FAILED, y la pausa de LangGraph también es una excepción, así que atraparla mostraría el informe sin aprobar. El mensaje claro lo arma el worker.
 - **Consumidores.** Cinco tareas asíncronas dentro de la misma instancia de Uvicorn toman trabajos con `BRPOPLPUSH`. La recuperación puede reejecutar un trabajo, y eso es seguro porque las herramientas solo leen datos.
 - **Checkpoints.** `AsyncRedisSaver` reemplazó a un adaptador propio. Necesita Redis con Search y JSON, en la base 0.
 - **Phoenix en Compose.** La imagen 23.2.0 activa la autenticación por defecto y rechazaba las trazas con 401. Para esta demo local se desactiva con `PHOENIX_ENABLE_AUTH=false`. En un entorno compartido habría que activarla y configurar una API key del colector.
@@ -153,14 +156,15 @@ Pruebas con `gpt-4o-mini` del 22 de diciembre:
 python -m pytest -q
 ```
 
-Son 44 pruebas. Las del grafo usan el modo local y un LLM simulado, así que no llaman a ninguna API. Para incluir las de integración con FastAPI y Redis, definí `TEST_REDIS_URL` con la **base 0** de una instancia dedicada, por ejemplo `redis://127.0.0.1:6390/0` con un contenedor `redis:8-alpine` aparte. Cubren la reanudación, el rechazo, la doble decisión, la clave inválida, el FAILED, la separación de hilos, el bloqueo del atajo "aclarar" sin aprobación y la base de Redis distinta de 0. La automatización de GitHub corre todo con Redis 8 como servicio. Las cifras con el modelo real de este README vienen de las corridas descriptas arriba, no de los tests.
+Son 63 pruebas. Las del grafo usan el modo local y un LLM simulado, así que no llaman a ninguna API. Para incluir las de integración con FastAPI y Redis, definí `TEST_REDIS_URL` con la **base 0** de una instancia dedicada, por ejemplo `redis://127.0.0.1:6390/0` con un contenedor `redis:8-alpine` aparte. Sin esa variable se saltean 10. Cubren la reanudación, el rechazo, la doble decisión, la clave inválida, el FAILED por errores de la base y del modelo, un corte de Redis, la separación de hilos, el bloqueo del atajo "aclarar" sin aprobación y la base de Redis distinta de 0. La automatización de GitHub corre todo con Redis 8 como servicio. Las cifras con el modelo real de este README vienen de las corridas descriptas arriba, no de los tests.
 
 ## Límites
 
 - Demo local con datos ficticios. No exponerla a internet: los endpoints de creación y consulta no tienen autenticación y Phoenix corre sin login.
 - La aprobación protege la entrega del resultado por la API. Quien opere Redis o Phoenix puede ver los datos intermedios.
 - Una sola instancia de Uvicorn. La recuperación de trabajos al arrancar asume que no hay otra instancia leyendo la misma cola.
-- El modelo interpreta las preguntas. Por ejemplo, ante "Resumen de Carlos García y última compra válida", `gpt-4o-mini` decidió sumar el producto más caro. Las cifras igual pasan por la validación contra SQLite.
+- Cada tarea es una conversación nueva: `thread_id` es el `job_id`. Una pregunta de seguimiento como "¿Y su último pedido?" tiene que nombrar al cliente.
+- El modelo interpreta las preguntas. Por ejemplo, en las pruebas del 22 de diciembre, ante "Resumen de Carlos García y última compra válida", `gpt-4o-mini` decidió sumar el producto más caro. Las cifras igual pasan por la validación contra SQLite.
 
 ## Corrida local sin LLM
 
