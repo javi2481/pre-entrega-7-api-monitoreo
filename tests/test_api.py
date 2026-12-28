@@ -4,13 +4,18 @@ AsyncRedisSaver usa RediSearch, que solo crea índices en la base 0.
 Las pruebas no borran datos: cada tarea usa un ID nuevo.
 """
 import os
+import sqlite3
 import time
 from uuid import uuid4
+import httpx
+import openai
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.runnables import RunnableLambda
 from redis.exceptions import ConnectionError as CorteDeRedis
+from app import main, worker
 from app.main import app
-from app import worker
+from tools import research
 
 pytestmark = pytest.mark.skipif(not os.getenv("TEST_REDIS_URL"),
                                 reason="Definí TEST_REDIS_URL para la integración")
@@ -79,7 +84,7 @@ def test_fallo_controlado(monkeypatch):
             raise RuntimeError("Prueba intencional")
         monkeypatch.setattr(worker, "entrada", fallar)
         job = esperar(c, enviar(c, "Ana López"))
-        assert job["status"] == "FAILED" and job["error"] == "RuntimeError"
+        assert job["status"] == "FAILED" and "error inesperado" in job["error"]
         assert job["result"] is None
 
 
@@ -99,3 +104,38 @@ def test_corte_de_redis_no_pierde_el_trabajo(monkeypatch):
         job = esperar(c, enviar(c, "Ana López"))
         assert job["status"] == "DONE" and "14.500" in job["result"]
     assert cortes == []
+
+
+def test_fallo_de_la_base_dentro_del_grafo(monkeypatch):
+    def sin_base():
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(research, "conectar", sin_base)
+    with TestClient(app) as c:
+        job = esperar(c, enviar(c, "Ana López"))
+    assert job["status"] == "FAILED" and job["result"] is None
+    assert "no pude leer la base de datos" in job["error"]
+    assert "unable to open" not in job["error"]  # el detalle técnico no llega al usuario
+
+
+class ModeloCaido:
+    """Imita al LLM cuando el proveedor no responde. No llama a ninguna API."""
+    def with_structured_output(self, esquema):
+        def fallar(_):
+            raise openai.APIConnectionError(request=httpx.Request("POST", "http://prueba"))
+        return RunnableLambda(fallar)
+
+
+def test_fallo_del_modelo_dentro_del_grafo(monkeypatch):
+    monkeypatch.setattr(main, "modelo_configurado", lambda modo: ModeloCaido())
+    with TestClient(app) as c:
+        job = esperar(c, enviar(c, "Ana López"))
+    assert job["status"] == "FAILED" and job["result"] is None
+    assert "el modelo de lenguaje no respondió" in job["error"]
+
+
+def test_tiempo_maximo_agotado(monkeypatch):
+    monkeypatch.setattr(worker, "TIEMPO_MAXIMO", 0)
+    with TestClient(app) as c:
+        job = esperar(c, enviar(c, "Ana López"))
+    assert job["status"] == "FAILED" and "tardó más de lo permitido" in job["error"]

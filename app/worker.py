@@ -6,9 +6,14 @@ Si el grafo se pausa para la revisión humana, el trabajo queda en WAITING_APPRO
 import asyncio
 import json
 import logging
+import sqlite3
 from uuid import uuid4
 
+import anthropic
+import openai
+from langchain_core.exceptions import OutputParserException
 from langgraph.types import Command
+from pydantic import ValidationError
 from redis.exceptions import RedisError, WatchError
 from graph import config, entrada
 
@@ -100,6 +105,19 @@ def anotar_resultado(job, salida):
         job["result"] = salida["respuesta"]
 
 
+def mensaje_de_error(exc):
+    """Texto para el usuario. El detalle técnico queda en el log."""
+    if isinstance(exc, sqlite3.Error):
+        causa = "no pude leer la base de datos de la tienda."
+    elif isinstance(exc, (openai.APIError, anthropic.APIError, ValidationError, OutputParserException)):
+        causa = "el modelo de lenguaje no respondió o devolvió una respuesta inválida."
+    elif isinstance(exc, asyncio.TimeoutError):
+        causa = "tardó más de lo permitido."
+    else:
+        causa = "ocurrió un error inesperado."
+    return f"No pude completar el informe: {causa} Intentá de nuevo en unos minutos."
+
+
 async def procesar(redis, grafo, identificador):
     job = await obtener(redis, identificador)
     if job is None or job["status"] not in ("PENDING", "RUNNING"):
@@ -116,7 +134,7 @@ async def procesar(redis, grafo, identificador):
         # Cualquier error del agente termina en FAILED, así el cliente deja de esperar.
         logger.error("Fallo en el trabajo %s (%s)", identificador, type(exc).__name__)
         job["status"] = "FAILED"
-        job["error"] = type(exc).__name__
+        job["error"] = mensaje_de_error(exc)
 
     # Estado final y salida de la lista de activos, en una sola transacción.
     async with redis.pipeline() as p:
