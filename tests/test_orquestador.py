@@ -94,7 +94,8 @@ async def test_modelo_estructurado_no_puede_saltar_validacion():
                 if esquema is Decision:
                     return Decision(siguiente="finalizar", razon="prueba")
                 if esquema is Consulta:
-                    return Consulta(cliente_id=102, nombre=None, continuacion=False, producto=False)
+                    return Consulta(cliente_id=102, nombre=None, continuacion=False, producto=False,
+                                    fuera_de_alcance=None)
                 return esquema(operacion="resumen")
             return RunnableLambda(responder)
     r = await construir(Simulado()).ainvoke(entrada("cliente 102"))
@@ -178,7 +179,8 @@ class LLMFalso:
             ruta, razon = self.elige(situacion)
             return Decision(siguiente=ruta, razon=razon)
         if esquema is Consulta:
-            return Consulta(cliente_id=102, nombre=None, continuacion=False, producto=self.producto)
+            return Consulta(cliente_id=102, nombre=None, continuacion=False, producto=self.producto,
+                            fuera_de_alcance=None)
         if self.producto:
             return esquema(operacion="pedir_detalle")
         return esquema(operacion="resumen")
@@ -275,3 +277,35 @@ async def test_demo_ambiguedad(capsys):
     eventos = await mostrar("¿Cuánto pidió García?")
     assert "analista" not in eventos
     assert "Marta García" in capsys.readouterr().out
+
+
+# ---------- Alcance: con LLM lo interpreta el modelo ----------
+
+class LLMQueInterpreta(LLMFalso):
+    """SIMULACIÓN: el extractor devuelve la consulta indicada y el supervisor finaliza."""
+
+    def __init__(self, consulta):
+        super().__init__(lambda s: (s["rutas_permitidas"][0], "ok"))
+        self.consulta = consulta
+
+    def responder(self, esquema, mensajes):
+        if esquema is Consulta:
+            return self.consulta
+        return super().responder(esquema, mensajes)
+
+
+def consulta_de(nombre, fuera_de_alcance=None):
+    return Consulta(nombre=nombre, cliente_id=None, continuacion=False, producto=False,
+                    fuera_de_alcance=fuera_de_alcance)
+
+
+async def test_con_llm_al_dia_de_hoy_no_se_rechaza_como_periodo():
+    modelo = LLMQueInterpreta(consulta_de("Ana López"))
+    r = await construir(modelo).ainvoke(entrada("Informe de Ana López al día de hoy"))
+    assert r["validado"] and r["analisis"]["total"] == 14500
+
+
+async def test_con_llm_el_modelo_detecta_un_periodo_sin_palabras_clave():
+    modelo = LLMQueInterpreta(consulta_de("Ana López", fuera_de_alcance="periodo"))
+    r = await construir(modelo).ainvoke(entrada("¿Cuánto gastó Ana López desde la Navidad pasada?"))
+    assert "período" in r["respuesta"] and not r["analisis"] and not r["validado"]
