@@ -1,4 +1,4 @@
-"""Grafo común a las entregas 6 y 7. La memoria y la aprobación se inyectan."""
+"""Grafo de la PE6 adaptado a la PE7. La memoria y la aprobación se inyectan."""
 from functools import partial
 from langchain_core.messages import HumanMessage, RemoveMessage
 from langgraph.graph import StateGraph, START, END
@@ -7,14 +7,18 @@ from pydantic import ValidationError
 from langchain_core.exceptions import OutputParserException
 
 from agents.analyst_agent import PlanAnalisis, analizar
-from agents.research_agent import investigar
+from agents.research_agent import HERRAMIENTAS, investigar
 from state import Consulta, Decision, Estado
 from supervisor import supervisar, enrutar
 from validation import cerrar, validar
 
 
 def con_registro(agente: str, nodo):
-    """Devuelve un nodo que hace lo mismo que `nodo` y además anota qué aportó en `contribuciones`."""
+    """Devuelve un nodo que hace lo mismo que `nodo` y además anota qué aportó en `contribuciones`.
+
+    No atrapa errores, a diferencia de la PE6: el worker los necesita para marcar FAILED, y la
+    pausa de la aprobación también viaja como una excepción (GraphInterrupt).
+    """
     async def nodo_con_registro(s):
         resultado = await nodo(s)
 
@@ -58,12 +62,22 @@ def estructurado(modelo, esquema):
     )
 
 
+def con_herramientas(modelo):
+    """El modelo puede pedir herramientas del investigador. Reintenta solo errores transitorios."""
+    if modelo is None:
+        return None
+    from llm import TRANSIENT_ERRORS
+    return modelo.bind_tools(HERRAMIENTAS).with_retry(
+        retry_if_exception_type=TRANSIENT_ERRORS, stop_after_attempt=2)
+
+
 def construir(modelo=None, memoria=None, aprobacion=None, analista=analizar):
     grafo = StateGraph(Estado)
 
     # Cada nodo recibe el modelo que le toca. Con modelo=None funcionan las reglas locales.
     nodo_supervisor = partial(supervisar, router=estructurado(modelo, Decision))
-    nodo_investigador = partial(investigar, extractor=estructurado(modelo, Consulta))
+    nodo_investigador = partial(investigar, extractor=estructurado(modelo, Consulta),
+                                agente=con_herramientas(modelo))
     nodo_analista = partial(analista, planificador=estructurado(modelo, PlanAnalisis))
 
     grafo.add_node("supervisor", con_registro("supervisor", nodo_supervisor))

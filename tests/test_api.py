@@ -125,6 +125,9 @@ class ModeloCaido:
             raise openai.APIConnectionError(request=httpx.Request("POST", "http://prueba"))
         return RunnableLambda(fallar)
 
+    def bind_tools(self, herramientas):
+        return self.with_structured_output(None)
+
 
 def test_fallo_del_modelo_dentro_del_grafo(monkeypatch):
     monkeypatch.setattr(main, "modelo_configurado", lambda modo: ModeloCaido())
