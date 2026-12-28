@@ -1,21 +1,34 @@
-"""El LLM elige entre las rutas permitidas. Python fija cuáles son seguras en cada estado."""
+"""El LLM elige la ruta en cada paso. Python fija cuáles son seguras y veta las demás."""
 from state import Estado, Ruta
 
 MAX_DECISIONES = 9
 PROMPT = """Sos el supervisor de un informe comercial. Coordinás, no calculás.
-Recibís la pregunta del usuario, el estado del trabajo y las rutas permitidas.
-Elegí UNA ruta de las permitidas y explicá en una frase por qué.
-- investigador: pedir el detalle de artículos del último pedido. Solo si el usuario pregunta
-  por un producto o artículo y ese detalle todavía no se consultó.
+Recibís la pregunta del usuario, el estado del trabajo, la etapa y las rutas permitidas.
+Elegí UNA ruta de las permitidas y explicá en una frase por qué. Aplicá solo las reglas de
+la etapa que recibís.
+
+etapa inicio (todavía no se buscó nada; que cliente_identificado sea false es normal):
+- investigador: para CUALQUIER pregunta sobre un cliente, sus compras, pedidos o productos,
+  aunque pida algo que el informe tal vez no cubra. El investigador lo verifica.
+- aclarar: solo si la pregunta no trata sobre clientes ni compras de la tienda (un saludo,
+  el clima, otro tema). En razon escribí, para el usuario, una frase breve.
+
+etapa calculo (ya están los pedidos, faltan las métricas):
+- investigador: pedir el detalle de artículos del último pedido, si el usuario pregunta por un
+  producto o artículo.
 - analista: calcular las métricas.
+
+etapa cierre (el informe está validado):
 - finalizar: es la opción por defecto. Elegila cuando lo que se preguntó figura en
   el_informe_incluye, o cuando la pregunta es general (informe, cuánto gastó, ticket promedio,
   porcentaje, última compra). Si pedidos_validos es 0, el informe ya explica que no hay
   pedidos: también es una respuesta completa.
+- investigador: el usuario preguntó por un producto o artículo y falta el detalle.
 - aclarar: SOLO si la pregunta pide un dato que no está en el_informe_incluye, por ejemplo otro
   período, comparar clientes, un ranking, un pedido puntual, cantidades de un producto, el
   producto más barato o datos de contacto. En razon escribí, para el usuario, una frase breve
   con la parte de la pregunta que el informe no responde. El informe se muestra igual.
+
 Nunca elijas una ruta que no figure en rutas_permitidas."""
 
 
@@ -51,7 +64,7 @@ def falta_detalle(s: Estado) -> bool:
 
 
 def rutas_permitidas(s: Estado) -> list[Ruta]:
-    """Rutas seguras ahora. Nunca incluye finalizar sin validación. Con una sola, no se consulta al LLM."""
+    """Rutas seguras ahora. Nunca incluye finalizar sin validación. Con una sola (una corrección), no se consulta al LLM."""
     base = ruta_local(s)
     if base == "aclarar":
         return ["aclarar"]
@@ -63,6 +76,16 @@ def rutas_permitidas(s: Estado) -> list[Ruta]:
             permitidas.append("investigador")
         return permitidas
 
+    if s["correccion"]:
+        # La validación o el analista pidieron corregir: eso lo decide el código, no el modelo.
+        return [base]
+
+    if not s["investigacion"]:
+        # Al inicio el modelo decide si la pregunta es sobre la tienda o hay que aclarar.
+        return ["investigador", "aclarar"]
+
+    # Pasos intermedios: calcular y validar los fija el código. Ofrecer "aclarar" acá llevó a
+    # gpt-4o-mini a cortar informes válidos porque todavía no había métricas (medido en la PE6).
     permitidas = [base]
     if base == "analista" and s["consulta"]["producto"] and falta_detalle(s):
         # Puede pedir el detalle antes de calcular, en vez de esperar a que lo pida el analista.
@@ -83,12 +106,22 @@ def informe_incluye(s: Estado) -> list[str]:
     return incluye
 
 
+def etapa(s: Estado) -> str:
+    """En qué parte del flujo está el turno. Le dice al modelo qué reglas del prompt aplican."""
+    if not s["investigacion"]:
+        return "inicio"
+    if s["validado"]:
+        return "cierre"
+    return "calculo"
+
+
 def situacion(s: Estado, permitidas: list[Ruta]) -> dict:
     """Lo único que ve el supervisor: la pregunta y datos generales, sin los datos del cliente."""
     investigacion = s["investigacion"] or {}
     consulta = s["consulta"] or {}
     metricas = s["analisis"]
     return {"pregunta": s["pregunta"],
+            "etapa": etapa(s),
             "rutas_permitidas": permitidas,
             "cliente_identificado": bool(investigacion),
             "pidio_producto": bool(consulta.get("producto")),
