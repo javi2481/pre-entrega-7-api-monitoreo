@@ -87,7 +87,7 @@ flowchart TD
     B --> Q[GET /tasks/id]
 ```
 
-El supervisor es un LLM que elige entre las rutas que el código permite en cada estado. Decide al inicio (investigar o aclarar) y al cierre (finalizar, aclarar o pedir el detalle), y nunca puede cerrar sin validación. El investigador interpreta la pregunta con el LLM, que también decide si está fuera de alcance, y elige con tool calling qué herramientas de lectura usar sobre SQLite. El código revisa esa elección: solo acepta pedidos de un cliente que salga de la pregunta. La validación compara cada cifra con la fuente. Si el supervisor decide aclarar con el informe ya validado, la respuesta muestra igual el informe, y por eso ese camino también pasa por la aprobación.
+El supervisor es un LLM que elige entre las rutas que el código permite en cada estado. Decide al inicio (investigar o aclarar) y al cierre (finalizar, aclarar o pedir el detalle), y nunca puede cerrar sin validación. El investigador primero descarta con palabras clave lo que está fuera de alcance (períodos, comparaciones, rankings, un pedido puntual). Después interpreta la pregunta con el LLM y elige con tool calling qué herramientas de lectura usar sobre SQLite. El código revisa esa elección: solo acepta pedidos de un cliente que salga de la pregunta. La validación compara cada cifra con la fuente. Si el supervisor decide aclarar con el informe ya validado, la respuesta muestra igual el informe, y por eso ese camino también pasa por la aprobación.
 
 La aprobación es una regla de demostración. El umbral de $100.000 se configura con `UMBRAL_REVISION`. Carlos García suma $140.000 en pedidos válidos y activa la pausa, mientras que Ana López suma $14.500 y pasa directo. El sistema no ejecuta transacciones.
 
@@ -143,8 +143,9 @@ Pruebas con `gpt-4o-mini` del 22 de diciembre, con el grafo de esa fecha:
 
 ## Decisiones de implementación
 
-- **Grafo.** Es el de la PE6 del 24 de diciembre: supervisor con LLM al inicio y al cierre, alcance decidido por el modelo y tool calling en el investigador. `contribuciones` registra qué aportó cada agente, incluida la aprobación. La PE7 agrega el nodo de aprobación y la inyección del checkpointer.
-- **Diferencias con la PE6.** Allá cada nodo atrapa sus errores y responde con un mensaje. Acá no, por dos motivos: el trabajo terminaría en DONE en vez de FAILED, y la pausa de LangGraph también es una excepción, así que atraparla mostraría el informe sin aprobar. El mensaje claro lo arma el worker.
+- **Grafo.** Es el de la PE6 del 24 de diciembre: supervisor con LLM al inicio y al cierre y tool calling en el investigador. `contribuciones` registra qué aportó cada agente, incluida la aprobación. La PE7 agrega el nodo de aprobación y la inyección del checkpointer.
+- **Alcance.** Lo decide el código, a diferencia de la PE6. Al probar que lo decidiera `gpt-4o-mini`, rechazó por error 7 de 10 veces "¿Cuánto pidió Lucía Fernández?".
+- **Errores.** En la PE6 cada nodo atrapa sus errores y responde con un mensaje. Acá no, por dos motivos: el trabajo terminaría en DONE en vez de FAILED, y la pausa de LangGraph también es una excepción, así que atraparla mostraría el informe sin aprobar. El mensaje claro lo arma el worker.
 - **Consumidores.** Cinco tareas asíncronas dentro de la misma instancia de Uvicorn toman trabajos con `BRPOPLPUSH`. La recuperación puede reejecutar un trabajo, y eso es seguro porque las herramientas solo leen datos.
 - **Checkpoints.** `AsyncRedisSaver` reemplazó a un adaptador propio. Necesita Redis con Search y JSON, en la base 0.
 - **Phoenix en Compose.** La imagen 23.2.0 activa la autenticación por defecto y rechazaba las trazas con 401. Para esta demo local se desactiva con `PHOENIX_ENABLE_AUTH=false`. En un entorno compartido habría que activarla y configurar una API key del colector.
@@ -156,7 +157,7 @@ Pruebas con `gpt-4o-mini` del 22 de diciembre, con el grafo de esa fecha:
 python -m pytest -q
 ```
 
-Son 63 pruebas. Las del grafo usan el modo local y un LLM simulado, así que no llaman a ninguna API. Para incluir las de integración con FastAPI y Redis, definí `TEST_REDIS_URL` con la **base 0** de una instancia dedicada, por ejemplo `redis://127.0.0.1:6390/0` con un contenedor `redis:8-alpine` aparte. Sin esa variable se saltean 10. Cubren la reanudación, el rechazo, la doble decisión, la clave inválida, el FAILED por errores de la base y del modelo, un corte de Redis, la separación de hilos, el bloqueo del atajo "aclarar" sin aprobación y la base de Redis distinta de 0. La automatización de GitHub corre todo con Redis 8 como servicio. Las cifras con el modelo real de este README vienen de las corridas descriptas arriba, no de los tests.
+Son 64 pruebas. Las del grafo usan el modo local y un LLM simulado, así que no llaman a ninguna API. Para incluir las de integración con FastAPI y Redis, definí `TEST_REDIS_URL` con la **base 0** de una instancia dedicada, por ejemplo `redis://127.0.0.1:6390/0` con un contenedor `redis:8-alpine` aparte. Sin esa variable se saltean 10. Cubren la reanudación, el rechazo, la doble decisión, la clave inválida, el FAILED por errores de la base y del modelo, un corte de Redis, la separación de hilos, el bloqueo del atajo "aclarar" sin aprobación y la base de Redis distinta de 0. La automatización de GitHub corre todo con Redis 8 como servicio. Las cifras con el modelo real de este README vienen de las corridas descriptas arriba, no de los tests.
 
 ## Límites
 
