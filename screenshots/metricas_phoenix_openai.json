@@ -1,91 +1,91 @@
 {
-  "proyecto": "pe7-entrega-gpt-4o-mini",
+  "proyecto": "pe7-final-gpt-4o-mini",
   "modelos": [
     "gpt-4o-mini-2024-07-18"
   ],
   "trazas": 5,
-  "spans": 160,
-  "costo_total_usd": 0.00101685,
-  "tokens_prompt": 5279.0,
-  "tokens_completion": 375.0,
-  "latencia_p50_ms": 4620.5,
-  "latencia_p95_ms": 6154.7,
+  "spans": 215,
+  "costo_total_usd": 0.0032402999999999998,
+  "tokens_prompt": 17158.0,
+  "tokens_completion": 1111.0,
+  "latencia_p50_ms": 9141.9,
+  "latencia_p95_ms": 10844.2,
   "por_traza": [
     {
-      "pregunta": "Producto más caro del último pedido de la cliente 102 y porcentaje del último pedido",
-      "latencia_ms": 6171.8,
-      "costo_usd": 0.0002607,
-      "tokens": 1453.0
-    },
-    {
       "pregunta": "Producto más caro del último pedido de Juan Pérez y promedio de compra",
-      "latencia_ms": 6086.3,
-      "costo_usd": 0.00026054999999999996,
-      "tokens": 1446.0
+      "latencia_ms": 11189.6,
+      "costo_usd": 0.00075495,
+      "tokens": 4280.0
     },
     {
       "pregunta": "Informe de compras de Ana López",
-      "latencia_ms": 4620.5,
-      "costo_usd": 0.00016875,
-      "tokens": 924.0
+      "latencia_ms": 9462.5,
+      "costo_usd": 0.0006743999999999999,
+      "tokens": 3584.0
+    },
+    {
+      "pregunta": "Producto más caro del último pedido de la cliente 102 y porcentaje del último pedido",
+      "latencia_ms": 9141.9,
+      "costo_usd": 0.0006468,
+      "tokens": 3649.0
     },
     {
       "pregunta": "Promedio y último pedido de Marta García",
-      "latencia_ms": 4379.7,
-      "costo_usd": 0.00016275,
-      "tokens": 917.0
+      "latencia_ms": 8141.6,
+      "costo_usd": 0.00058815,
+      "tokens": 3405.0
     },
     {
       "pregunta": "¿Cuánto pidió Lucía Fernández?",
-      "latencia_ms": 4176.5,
-      "costo_usd": 0.0001641,
-      "tokens": 914.0
+      "latencia_ms": 8074.8,
+      "costo_usd": 0.000576,
+      "tokens": 3351.0
     }
   ],
   "tokens_por_nodo": {
     "supervisor": {
-      "llamadas": 7,
-      "prompt": 3559,
-      "completion": 235,
-      "ms_llm": 10078.908000000001
-    },
-    "analista": {
-      "llamadas": 5,
-      "prompt": 670,
-      "completion": 39,
-      "ms_llm": 5487.394
+      "llamadas": 12,
+      "prompt": 7822,
+      "completion": 433,
+      "ms_llm": 17159.191
     },
     "investigador": {
-      "llamadas": 5,
-      "prompt": 1050,
-      "completion": 101,
-      "ms_llm": 7805.693000000001
+      "llamadas": 19,
+      "prompt": 8532,
+      "completion": 630,
+      "ms_llm": 22483.985
+    },
+    "analista": {
+      "llamadas": 6,
+      "prompt": 804,
+      "completion": 48,
+      "ms_llm": 5487.564
     }
   },
   "tiempo_por_nodo": {
-    "sintesis": {
-      "veces": 5,
-      "ms": 17.345999999999997
-    },
-    "aprobacion": {
-      "veces": 5,
-      "ms": 17.174999999999997
-    },
     "supervisor": {
-      "veces": 22,
-      "ms": 10738.586000000001
-    },
-    "validar": {
-      "veces": 5,
-      "ms": 28.195
-    },
-    "analista": {
-      "veces": 5,
-      "ms": 5651.182
+      "veces": 23,
+      "ms": 17548.508
     },
     "investigador": {
       "veces": 7,
-      "ms": 8390.33
+      "ms": 22621.654000000002
+    },
+    "analista": {
+      "veces": 6,
+      "ms": 5561.012000000001
+    },
+    "validar": {
+      "veces": 5,
+      "ms": 10.646
+    },
+    "aprobacion": {
+      "veces": 5,
+      "ms": 7.638000000000002
+    },
+    "sintesis": {
+      "veces": 5,
+      "ms": 10.822999999999999
     }
   }
 }

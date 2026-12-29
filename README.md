@@ -93,43 +93,43 @@ La aprobación es una regla de demostración. El umbral de $100.000 se configura
 
 ## Corrida real con `gpt-4o-mini`
 
-> Estas mediciones son del grafo del 22 de diciembre, anterior a la decisión inicial del supervisor y al tool calling del investigador. El grafo actual hace más llamadas al modelo por consulta, así que su costo y su latencia son mayores.
-
-El 22 de diciembre de 2026 a las 18:43 (GMT-3) lancé las 5 peticiones concurrentes de [scripts/carga.py](scripts/carga.py) contra `docker compose up`, con el proyecto exclusivo `pe7-entrega-gpt-4o-mini`. Las 5 terminaron en DONE. Hubo 17 llamadas a `gpt-4o-mini-2024-07-18`.
+El 28 de diciembre de 2026 a las 20:58 (GMT-3) lancé las 5 peticiones concurrentes de [scripts/carga.py](scripts/carga.py) contra `docker compose up`, con el proyecto exclusivo `pe7-final-gpt-4o-mini`. Las 5 terminaron en DONE. Hubo 37 llamadas a `gpt-4o-mini-2024-07-18`.
 
 | Métrica de Phoenix | Valor |
 |---|---:|
 | Trazas | 5, sin errores |
-| Latencia p50 / **p95** | 4,62 s / **6,15 s** |
-| **Costo total** | **USD 0,001017** |
-| Tokens | 5.279 de prompt y 375 de completion |
+| Latencia p50 / **p95** | 9,14 s / **10,84 s** |
+| **Costo total** | **USD 0,003240** |
+| Tokens | 17.158 de prompt y 1.111 de completion |
 
 | Ejecución | Latencia | Tokens | Costo (USD) |
 |---|---:|---:|---:|
-| Producto más caro del último pedido de la cliente 102 y porcentaje | 6,17 s | 1.453 | 0,000261 |
-| Producto más caro del último pedido de Juan Pérez y promedio | 6,09 s | 1.446 | 0,000261 |
-| Informe de compras de Ana López | 4,62 s | 924 | 0,000169 |
-| ¿Cuánto pidió Lucía Fernández? | 4,18 s | 914 | 0,000164 |
-| Promedio y último pedido de Marta García | 4,38 s | 917 | 0,000163 |
+| Producto más caro del último pedido de Juan Pérez y promedio | 11,19 s | 4.280 | 0,000755 |
+| Informe de compras de Ana López | 9,46 s | 3.584 | 0,000674 |
+| Producto más caro del último pedido de la cliente 102 y porcentaje | 9,14 s | 3.649 | 0,000647 |
+| Promedio y último pedido de Marta García | 8,14 s | 3.405 | 0,000588 |
+| ¿Cuánto pidió Lucía Fernández? | 8,07 s | 3.351 | 0,000576 |
 
-El cliente midió **6,27 s de p95** de punta a punta, incluida la cola y las consultas de estado cada 50 ms. Con cinco datos, el método de rango más próximo toma el mayor. Es una muestra chica: sirve para comprobar el flujo, no para estimar la latencia de producción.
+El cliente midió **11,24 s de p95** de punta a punta, incluida la cola y las consultas de estado cada 50 ms. Con cinco datos, el método de rango más próximo toma el mayor. Es una muestra chica: sirve para comprobar el flujo, no para estimar la latencia de producción.
 
 ### Cómo leer el costo y el p95 en Phoenix
 
 - **p95:** pestaña *Metrics*, gráfico *Trace latency*. Pasando el mouse sobre el punto del día aparecen p50, p95 y p99 ([captura](screenshots/openai_02_p95_y_costo.png)).
-- **Costo:** Phoenix lo calcula solo a partir de los tokens y del precio del modelo. Lo muestran la columna *total cost* de la pestaña *Traces* ([captura](screenshots/openai_01_costo_por_ejecucion.png)) y el gráfico *Cost* de *Metrics*.
-- **Aviso:** la interfaz de Phoenix 23.2.0 redondea los montos menores a un centavo y muestra "<$0.01". El gráfico *Cost* permite leer el total en el eje (cerca de $1,0e-3). Al pasar el mouse sobre el costo de una traza se ve el monto con cuatro decimales. Los valores exactos de las tablas de arriba son los que calcula Phoenix y salen de su API GraphQL (`costSummary` y `latencyMsQuantile`). Están exportados en [metricas_phoenix_openai.json](screenshots/metricas_phoenix_openai.json).
+- **Costo:** Phoenix lo calcula solo a partir de los tokens y del precio del modelo. La columna *total cost* de la pestaña *Traces* muestra "<$0.01" porque redondea los montos menores a un centavo. Al pasar el mouse sobre cada celda aparece el monto con cuatro decimales. La [captura](screenshots/openai_01_costo_por_ejecucion.png) une cinco recortes de esa tabla, uno por ejecución (la fila resaltada).
+- **Valores exactos:** los de las tablas de arriba salen de la API GraphQL de Phoenix (`costSummary` y `latencyMsQuantile`). Están exportados en [metricas_phoenix_openai.json](screenshots/metricas_phoenix_openai.json).
 
 ### Dónde se concentran la latencia y los tokens
 
 | Nodo | Llamadas al LLM | Tokens | % | Tiempo de LLM |
 |---|---:|---:|---:|---:|
-| Supervisor | 7 | 3.794 | 67 % | 10,1 s |
-| Investigador | 5 | 1.151 | 20 % | 7,8 s |
-| Analista | 5 | 709 | 13 % | 5,5 s |
-| Validar, síntesis y aprobación | 0 | 0 | — | menos de 30 ms cada uno |
+| Investigador | 19 | 9.162 | 50 % | 22,5 s |
+| Supervisor | 12 | 8.255 | 45 % | 17,2 s |
+| Analista | 6 | 852 | 5 % | 5,5 s |
+| Validar, síntesis y aprobación | 0 | 0 | — | menos de 15 ms cada uno |
 
-Casi toda la latencia viene de las llamadas al modelo, porque las consultas a SQLite y la validación tardan milisegundos. El supervisor consume dos tercios de los tokens: en cada decisión envía su instrucción completa y el resumen del trabajo. Las preguntas por el producto más caro cuestan un 58 % más porque necesitan una segunda investigación y una decisión extra. Achicar la instrucción del supervisor sería la primera optimización a medir. El [árbol de una traza](screenshots/openai_03_traza_por_nodo.png) muestra cada nodo con sus herramientas y los tokens de cada llamada.
+Casi toda la latencia viene de las llamadas al modelo, porque las consultas a SQLite y la validación tardan milisegundos. El investigador consume la mitad de los tokens: interpreta la pregunta y después hace una llamada por cada paso del tool calling, reenviando la conversación. El supervisor le sigue, porque decide al inicio y al cierre con su instrucción completa. La consulta de Juan Pérez fue la más cara: el analista pidió el detalle de artículos y tuvo que calcular de nuevo. La primera optimización a medir sería evitar la última llamada del investigador, que solo confirma que terminó. El [árbol de una traza](screenshots/openai_03_traza_por_nodo.png) muestra cada nodo con sus herramientas y los tokens de cada llamada.
+
+El 22 de diciembre, con el grafo anterior, la misma carga hizo 17 llamadas, tuvo un p95 de 6,15 s y costó USD 0,001017. La decisión inicial del supervisor y el tool calling explican la diferencia: el modelo decide más, a cambio de más tiempo y tokens.
 
 ## Revisión humana y persistencia
 
