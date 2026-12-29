@@ -135,11 +135,11 @@ El 22 de diciembre, con el grafo anterior, la misma carga hizo 17 llamadas, tuvo
 
 El nodo de aprobación no tiene efectos antes de `interrupt`, porque LangGraph lo vuelve a ejecutar al reanudar. La decisión se guarda en Redis y el trabajo vuelve a la cola. El consumidor lee el checkpoint y reanuda con `Command(resume=decision)` en el mismo `thread_id`.
 
-Pruebas con `gpt-4o-mini` del 22 de diciembre, con el grafo de esa fecha:
+Pruebas con `gpt-4o-mini` del 28 de diciembre, con el grafo actual en Docker Compose:
 
-- **Pausa y reinicio:** dos tareas de Carlos García quedaron en WAITING_APPROVAL, maté uvicorn con `kill -9` y levanté un proceso nuevo. La aprobación sin clave recibió 403, la aprobación 202 y la repetida 409. Una terminó en DONE con $140.000 y la otra, rechazada, en REJECTED.
+- **Pausa y reinicio:** dos tareas de Carlos García quedaron en WAITING_APPROVAL, maté el contenedor de la API con SIGKILL y lo volví a levantar. La aprobación sin clave recibió 403, la aprobación 202 y la repetida 409. Una terminó en DONE con $140.000 y la otra, rechazada, en REJECTED.
 - **Trabajos en curso:** maté la API con tres trabajos en RUNNING. Al arrancar, los trabajos que quedaron en la lista de activos vuelven a la cola y los tres terminaron en DONE.
-- **Compose:** el mismo flujo de revisión funcionó a través de `docker compose restart api`.
+- **Reinicio normal:** otra tarea en pausa sobrevivió a `docker compose restart api` y terminó en DONE al aprobarla.
 
 ## Decisiones de implementación
 
@@ -165,7 +165,8 @@ Son 64 pruebas. Las del grafo usan el modo local y un LLM simulado, así que no 
 - La aprobación protege la entrega del resultado por la API. Quien opere Redis o Phoenix puede ver los datos intermedios.
 - Una sola instancia de Uvicorn. La recuperación de trabajos al arrancar asume que no hay otra instancia leyendo la misma cola.
 - Cada tarea es una conversación nueva: `thread_id` es el `job_id`. Una pregunta de seguimiento como "¿Y su último pedido?" tiene que nombrar al cliente.
-- El modelo interpreta las preguntas. Por ejemplo, en las pruebas del 22 de diciembre, ante "Resumen de Carlos García y última compra válida", `gpt-4o-mini` decidió sumar el producto más caro. Las cifras igual pasan por la validación contra SQLite.
+- El modelo interpreta las preguntas. Por ejemplo, ante "Resumen de Carlos García y última compra válida", `gpt-4o-mini` decidió sumar el producto más caro. Las cifras igual pasan por la validación contra SQLite.
+- Al cierre, el supervisor a veces antepone un aviso innecesario ("El informe no incluye...") a un informe que sí responde. El informe se muestra completo, y si alcanza el umbral pasa igual por la aprobación.
 
 ## Corrida local sin LLM
 
