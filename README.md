@@ -144,7 +144,7 @@ Pruebas con `gpt-4o-mini` del 28 de diciembre, con el grafo actual en Docker Com
 ## Decisiones de implementación
 
 - **Grafo.** Es el de la PE6 del 24 de diciembre: supervisor con LLM al inicio y al cierre y tool calling en el investigador. `contribuciones` registra qué aportó cada agente, incluida la aprobación. La PE7 agrega el nodo de aprobación y la inyección del checkpointer.
-- **Alcance.** Lo decide el código, a diferencia de la PE6. Al probar que lo decidiera `gpt-4o-mini`, rechazó por error 7 de 10 veces "¿Cuánto pidió Lucía Fernández?".
+- **Alcance.** Lo decide el código con palabras clave, igual que en la PE6. Al probar que lo decidiera `gpt-4o-mini`, rechazó por error 7 de 10 veces "¿Cuánto pidió Lucía Fernández?". Las palabras clave no reconocen todo: "¿Cuánto gastó Ana López este verano?" pasa el filtro y el informe trae el total de todo el historial.
 - **Errores.** En la PE6 cada nodo atrapa sus errores y responde con un mensaje. Acá no, por dos motivos: el trabajo terminaría en DONE en vez de FAILED, y la pausa de LangGraph también es una excepción, así que atraparla mostraría el informe sin aprobar. El mensaje claro lo arma el worker.
 - **Consumidores.** Cinco tareas asíncronas dentro de la misma instancia de Uvicorn toman trabajos con `BRPOPLPUSH`. La recuperación puede reejecutar un trabajo, y eso es seguro porque las herramientas solo leen datos.
 - **Checkpoints.** `AsyncRedisSaver` reemplazó a un adaptador propio. Necesita Redis con Search y JSON, en la base 0.
@@ -157,7 +157,7 @@ Pruebas con `gpt-4o-mini` del 28 de diciembre, con el grafo actual en Docker Com
 python -m pytest -q
 ```
 
-Son 64 pruebas. Las del grafo usan el modo local y un LLM simulado, así que no llaman a ninguna API. Para incluir las de integración con FastAPI y Redis, definí `TEST_REDIS_URL` con la **base 0** de una instancia dedicada, por ejemplo `redis://127.0.0.1:6390/0` con un contenedor `redis:8-alpine` aparte. Sin esa variable se saltean 10. Cubren la reanudación, el rechazo, la doble decisión, la clave inválida, el FAILED por errores de la base y del modelo, un corte de Redis, la separación de hilos, el bloqueo del atajo "aclarar" sin aprobación y la base de Redis distinta de 0. La automatización de GitHub corre todo con Redis 8 como servicio. Las cifras con el modelo real de este README vienen de las corridas descriptas arriba, no de los tests.
+Son 72 pruebas. Las del grafo usan el modo local y un LLM simulado, así que no llaman a ninguna API. Para incluir las de integración con FastAPI y Redis, definí `TEST_REDIS_URL` con la **base 0** de una instancia dedicada, por ejemplo `redis://127.0.0.1:6390/0` con un contenedor `redis:8-alpine` aparte. Sin esa variable se saltean 10. Cubren la reanudación, el rechazo, la doble decisión, la clave inválida, el FAILED por errores de la base y del modelo, un corte de Redis, la separación de hilos, el bloqueo del atajo "aclarar" sin aprobación y la base de Redis distinta de 0. La automatización de GitHub corre todo con Redis 8 como servicio. Las cifras con el modelo real de este README vienen de las corridas descriptas arriba, no de los tests.
 
 ## Límites
 
