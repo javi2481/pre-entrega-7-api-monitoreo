@@ -109,6 +109,10 @@ def mensaje_de_error(exc):
     """Texto para el usuario. El detalle técnico queda en el log."""
     if isinstance(exc, sqlite3.Error):
         causa = "no pude leer la base de datos de la tienda."
+    elif isinstance(exc, (openai.AuthenticationError, anthropic.AuthenticationError)):
+        # Esperar no lo arregla: hay que corregir la clave.
+        return ("No pude completar el informe: el servicio del modelo de lenguaje rechazó la clave. "
+                "Revisá la configuración antes de volver a intentar.")
     elif isinstance(exc, (openai.APIError, anthropic.APIError, ValidationError, OutputParserException)):
         causa = "el modelo de lenguaje no respondió o devolvió una respuesta inválida."
     elif isinstance(exc, asyncio.TimeoutError):

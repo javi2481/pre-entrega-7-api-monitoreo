@@ -82,9 +82,9 @@ El costo y los tokens solo aparecen con un modelo real (`LLM_PROVIDER=openai`, `
 | `POST /tasks` con `{"query": "Informe de Carlos García"}` | HTTP 202, `job_id` y PENDING |
 | `GET /tasks/{id}` | Estado, resultado, revisión pendiente o error. Durante la pausa el resultado es nulo. |
 | `POST /tasks/{id}/approve` con `{"approved": true}` y la cabecera `X-Review-Key` | HTTP 202 y reanudación. Con `false` termina en REJECTED. |
-| `GET /health` | Conexión a Redis y modo de ejecución. Responde 503 si Redis no contesta. |
+| `GET /health` | Conexión a Redis y modo de ejecución. |
 
-Una clave de revisión inválida recibe 403, un ID desconocido 404 y una segunda decisión 409. Si dos decisiones llegan a la vez, `WATCH` deja pasar solo una.
+Una clave de revisión inválida recibe 403, un ID desconocido 404 y una segunda decisión 409. Si Redis no contesta, todos los endpoints responden 503. Si dos decisiones llegan a la vez, `WATCH` deja pasar solo una.
 
 ## Cómo se resuelve una tarea
 
@@ -181,7 +181,7 @@ Pruebas con `gpt-4o-mini` del 28 de diciembre, con el grafo actual en Docker Com
 python -m venv .venv
 source .venv/bin/activate          # En PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
-python -m pytest -q                # 62 pasan y 10 se saltean, porque falta Redis
+python -m pytest -q                # 62 pasan y 14 se saltean, porque falta Redis
 ```
 
 Para correr la suite completa, levantá un Redis 8 dedicado y definí `TEST_REDIS_URL` con la **base 0**:
@@ -189,11 +189,11 @@ Para correr la suite completa, levantá un Redis 8 dedicado y definí `TEST_REDI
 ```bash
 docker run -d --rm --name redis-pe7-tests -p 127.0.0.1:6390:6379 redis:8-alpine
 export TEST_REDIS_URL=redis://127.0.0.1:6390/0      # En PowerShell: $env:TEST_REDIS_URL = "redis://127.0.0.1:6390/0"
-python -m pytest -q                                 # 72 pasan
+python -m pytest -q                                 # 76 pasan
 docker stop redis-pe7-tests
 ```
 
-Las pruebas del grafo usan el modo local y un LLM simulado, así que no llaman a ninguna API ni necesitan el `.env`. Las 10 que se saltean sin Redis son las de integración con FastAPI. La suite cubre la reanudación, el rechazo, la doble decisión, la clave inválida, el FAILED por errores de la base y del modelo, un corte de Redis, la separación de hilos, el bloqueo del atajo "aclarar" sin aprobación y la base de Redis distinta de 0. Las cifras con el modelo real de este README vienen de las corridas descriptas arriba, no de los tests.
+Las pruebas del grafo usan el modo local y un LLM simulado, así que no llaman a ninguna API ni necesitan el `.env`. Las 14 que se saltean sin Redis son las de integración con FastAPI. La suite cubre la reanudación, el rechazo, la doble decisión, la clave de revisión inválida, el FAILED por errores de la base y del modelo, la clave del modelo rechazada, un corte de Redis, la separación de hilos, el bloqueo del atajo "aclarar" sin aprobación y la base de Redis distinta de 0. Las cifras con el modelo real de este README vienen de las corridas descriptas arriba, no de los tests.
 
 **Registro de la suite completa:** `72 passed` en [GitHub Actions](https://github.com/javi2481/pre-entrega-7-api-monitoreo/actions/runs/52836692857), con Python 3.12 y Redis 8, el 30 de diciembre de 2026. El 2 de enero de 2027 dio el mismo resultado en un clon nuevo del repositorio, con Python 3.12.10 en Windows 11 y un entorno virtual vacío.
 

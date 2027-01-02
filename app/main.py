@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from uuid import UUID
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from langgraph.checkpoint.redis.aio import AsyncRedisSaver
 from redis.asyncio import Redis
@@ -82,6 +83,12 @@ async def lifespan(app):
 app = FastAPI(title="PE7 · Informes comerciales", version="1.0", lifespan=lifespan)
 
 
+@app.exception_handler(RedisError)
+async def redis_no_responde(request: Request, exc: RedisError):
+    """Si Redis se corta, cualquier endpoint responde 503 en lugar de un 500."""
+    return JSONResponse({"detail": "Redis no responde"}, status_code=503)
+
+
 class Tarea(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     query: str = Field(min_length=1, max_length=600)
@@ -94,10 +101,7 @@ class Revision(BaseModel):
 
 @app.get("/health")
 async def salud(request: Request):
-    try:
-        conectado = await request.app.state.redis.ping()
-    except RedisError:
-        raise HTTPException(503, "Redis no responde")
+    conectado = await request.app.state.redis.ping()
     return {"redis": conectado, "mode": os.getenv("LLM_PROVIDER", "local")}
 
 

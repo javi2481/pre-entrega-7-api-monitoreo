@@ -146,6 +146,46 @@ def test_health_sin_redis_responde_503(monkeypatch):
         assert c.get("/health").status_code == 503
 
 
+@pytest.mark.parametrize("metodo,ruta,cuerpo", [
+    ("POST", "/tasks", {"query": "Ana López"}),
+    ("GET", f"/tasks/{uuid4()}", None),
+    ("POST", f"/tasks/{uuid4()}/approve", {"approved": True}),
+])
+def test_tareas_sin_redis_responden_503(monkeypatch, metodo, ruta, cuerpo):
+    async def get_sin_redis(key):
+        raise CorteDeRedis("Corte intencional")
+
+    def pipeline_sin_redis():
+        raise CorteDeRedis("Corte intencional")
+
+    with TestClient(app, raise_server_exceptions=False) as c:
+        monkeypatch.setattr(app.state.redis, "get", get_sin_redis)
+        monkeypatch.setattr(app.state.redis, "pipeline", pipeline_sin_redis)
+        r = c.request(metodo, ruta, json=cuerpo, headers={"X-Review-Key": "clave-local-test"})
+        monkeypatch.undo()  # el cierre de la API vuelve a usar Redis
+    assert r.status_code == 503
+    assert r.json() == {"detail": "Redis no responde"}
+
+
+class ModeloSinClave(ModeloCaido):
+    """Imita al proveedor cuando rechaza la API key (401)."""
+    def with_structured_output(self, esquema):
+        def fallar(_):
+            respuesta = httpx.Response(401, request=httpx.Request("POST", "http://prueba"))
+            raise openai.AuthenticationError("Incorrect API key", response=respuesta, body=None)
+        return RunnableLambda(fallar)
+
+
+def test_clave_del_modelo_rechazada(monkeypatch):
+    monkeypatch.setattr(main, "modelo_configurado", lambda modo: ModeloSinClave())
+    with TestClient(app) as c:
+        job = esperar(c, enviar(c, "Ana López"))
+    assert job["status"] == "FAILED" and job["result"] is None
+    assert "rechazó la clave" in job["error"]
+    assert "minutos" not in job["error"]  # esperar no lo arregla
+    assert "Incorrect API key" not in job["error"]
+
+
 def test_tiempo_maximo_agotado(monkeypatch):
     monkeypatch.setattr(worker, "TIEMPO_MAXIMO", 0)
     with TestClient(app) as c:
