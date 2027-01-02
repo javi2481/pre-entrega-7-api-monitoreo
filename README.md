@@ -2,6 +2,8 @@
 
 **Javier Berrone · AI Engineering · Python 3.12**
 
+[![Pruebas](https://github.com/javi2481/pre-entrega-7-api-monitoreo/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/javi2481/pre-entrega-7-api-monitoreo/actions/workflows/tests.yml)
+
 El usuario pide un informe y recibe un identificador al instante. Un consumidor en segundo plano ejecuta el sistema multiagente de la [PE6](https://github.com/javi2481/pre-entrega-6-orquestador-multiagente) y Redis guarda el estado del trabajo y los checkpoints del grafo. Si el total del cliente alcanza el umbral de revisión, el grafo se pausa con `interrupt` y el informe queda oculto hasta que una persona lo aprueba. Phoenix recibe una traza por ejecución, con el costo calculado a partir de los tokens. Una tarea con aprobación deja dos: hasta la pausa y desde la decisión.
 
 **Evidencia de la corrida real con `gpt-4o-mini`** · [Costo por ejecución](screenshots/openai_01_costo_por_ejecucion.png) · [p95, costo y tokens](screenshots/openai_02_p95_y_costo.png) · [Traza por nodo](screenshots/openai_03_traza_por_nodo.png) · [Tokens por llamada](screenshots/openai_04_tokens_por_llamada.png) · [Respuestas](screenshots/carga_openai.json) · [Métricas exportadas de Phoenix](screenshots/metricas_phoenix_openai.json)
@@ -21,7 +23,7 @@ El usuario pide un informe y recibe un identificador al instante. Un consumidor 
 
 Requisitos: Docker con Compose. Los servicios usan los puertos 8000 (API) y 6006 (Phoenix), solo en `127.0.0.1`.
 
-1. Copiá `.env.example` a `.env` y completá `REVIEW_KEY` con un valor propio. Con `LLM_PROVIDER=local` funciona sin API externa: las decisiones las toman reglas locales y no hay tokens. Para usar el modelo, poné `LLM_PROVIDER=openai` y completá `OPENAI_API_KEY`. El modelo por defecto es `gpt-4o-mini`. Usá un `PHOENIX_PROJECT` nuevo en cada tanda para que el p95 no mezcle ejecuciones.
+1. Copiá `.env.example` a `.env` y completá `REVIEW_KEY` con un valor propio. Con `LLM_PROVIDER=local` funciona sin API externa: las decisiones las toman reglas locales y no hay tokens. Para usar el modelo, poné `LLM_PROVIDER=openai` y completá `OPENAI_API_KEY` y `OPENAI_MODEL=gpt-4o-mini`. Las dos son obligatorias en ese modo: si falta una, la API no arranca. Usá un `PHOENIX_PROJECT` nuevo en cada tanda para que el p95 no mezcle ejecuciones.
 2. Desde la raíz: `docker compose up --build`. Phoenix puede tardar hasta un minuto en responder la primera vez. Después abrí [Swagger](http://127.0.0.1:8000/docs), [health](http://127.0.0.1:8000/health) y [Phoenix](http://127.0.0.1:6006).
 3. En otra terminal, en la misma carpeta:
 
@@ -52,6 +54,26 @@ python scripts/revision.py
 ```
 
 `REDIS_URL` tiene que apuntar a la **base 0**, porque RediSearch no crea índices en otras bases. La API lo valida al arrancar. Para Phoenix podés usar el servicio de Compose (`docker compose up phoenix`) o, en otro entorno, `pip install arize-phoenix==23.2.0` y `python -m phoenix.server.main serve`. Si sin Docker no querés trazas, poné `PHOENIX_ENABLED=false`.
+
+## Abrir el dashboard de Phoenix
+
+Con `docker compose up --build`, Phoenix ya queda en marcha y conectado a la API. Para ver las trazas:
+
+1. Generá ejecuciones: `docker compose exec api python scripts/carga.py`.
+2. Abrí <http://127.0.0.1:6006>. No pide usuario ni contraseña. Desde la terminal: `start http://127.0.0.1:6006` en Windows, `open` en macOS o `xdg-open` en Linux.
+3. Entrá al proyecto con el nombre de `PHOENIX_PROJECT`. La pestaña *Traces* lista las ejecuciones y *Metrics* muestra la latencia y el costo.
+
+Si la API corre sin Docker, levantá solo Phoenix con `docker compose up -d phoenix`. Compose también pide el `.env` con `REVIEW_KEY` para ese comando.
+
+Ninguna variable de observabilidad es obligatoria, porque todas tienen un valor por defecto:
+
+| Variable | Valor por defecto | Para qué sirve |
+|---|---|---|
+| `PHOENIX_ENABLED` | `true` | Con `false` no se envían trazas. |
+| `PHOENIX_PROJECT` | `pe7-tienda` | Proyecto de Phoenix donde se agrupan las trazas. |
+| `PHOENIX_ENDPOINT` | `http://127.0.0.1:6006/v1/traces` | Colector OTLP. Compose lo reemplaza por `http://phoenix:6006/v1/traces`. |
+
+El costo y los tokens solo aparecen con un modelo real (`LLM_PROVIDER=openai`, `OPENAI_API_KEY` y `OPENAI_MODEL`). En modo local se ven las trazas y la latencia.
 
 ## Endpoints
 
@@ -153,11 +175,29 @@ Pruebas con `gpt-4o-mini` del 28 de diciembre, con el grafo actual en Docker Com
 
 ## Pruebas
 
+`pytest` está en `requirements-dev.txt`, que también instala las dependencias de `requirements.txt`. En un entorno limpio con Python 3.12:
+
 ```bash
-python -m pytest -q
+python -m venv .venv
+source .venv/bin/activate          # En PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+python -m pytest -q                # 62 pasan y 10 se saltean, porque falta Redis
 ```
 
-Son 72 pruebas. Las del grafo usan el modo local y un LLM simulado, así que no llaman a ninguna API. Para incluir las de integración con FastAPI y Redis, definí `TEST_REDIS_URL` con la **base 0** de una instancia dedicada, por ejemplo `redis://127.0.0.1:6390/0` con un contenedor `redis:8-alpine` aparte. Sin esa variable se saltean 10. Cubren la reanudación, el rechazo, la doble decisión, la clave inválida, el FAILED por errores de la base y del modelo, un corte de Redis, la separación de hilos, el bloqueo del atajo "aclarar" sin aprobación y la base de Redis distinta de 0. La automatización de GitHub corre todo con Redis 8 como servicio. Las cifras con el modelo real de este README vienen de las corridas descriptas arriba, no de los tests.
+Para correr la suite completa, levantá un Redis 8 dedicado y definí `TEST_REDIS_URL` con la **base 0**:
+
+```bash
+docker run -d --rm --name redis-pe7-tests -p 127.0.0.1:6390:6379 redis:8-alpine
+export TEST_REDIS_URL=redis://127.0.0.1:6390/0      # En PowerShell: $env:TEST_REDIS_URL = "redis://127.0.0.1:6390/0"
+python -m pytest -q                                 # 72 pasan
+docker stop redis-pe7-tests
+```
+
+Las pruebas del grafo usan el modo local y un LLM simulado, así que no llaman a ninguna API ni necesitan el `.env`. Las 10 que se saltean sin Redis son las de integración con FastAPI. La suite cubre la reanudación, el rechazo, la doble decisión, la clave inválida, el FAILED por errores de la base y del modelo, un corte de Redis, la separación de hilos, el bloqueo del atajo "aclarar" sin aprobación y la base de Redis distinta de 0. Las cifras con el modelo real de este README vienen de las corridas descriptas arriba, no de los tests.
+
+**Registro de la suite completa:** `72 passed` en [GitHub Actions](https://github.com/javi2481/pre-entrega-7-api-monitoreo/actions/runs/52836692857), con Python 3.12 y Redis 8, el 30 de diciembre de 2026. El 2 de enero de 2027 dio el mismo resultado en un clon nuevo del repositorio, con Python 3.12.10 en Windows 11 y un entorno virtual vacío.
+
+**Registro del recorrido con Docker Compose:** el 2 de enero de 2027, en el mismo clon, con la imagen construida sin caché, volúmenes vacíos y `LLM_PROVIDER=local`. Las variables se pasaron con un archivo de Compose temporal en lugar del `.env`. Las 5 peticiones concurrentes terminaron en DONE, la tarea crítica quedó en WAITING_APPROVAL, sobrevivió a `docker compose restart api` y terminó en DONE al aprobarla. Phoenix recibió 7 trazas: 5 de la carga y 2 de la tarea con aprobación. Ese día repetí el recorrido con el `.env` y `gpt-4o-mini`, fijando `OPENAI_MODEL` y `PHOENIX_PROJECT` en otro archivo temporal. Los estados fueron los mismos y las 7 trazas sumaron 21.589 tokens y USD 0,003811.
 
 ## Límites
 
